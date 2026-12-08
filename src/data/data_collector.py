@@ -2,15 +2,22 @@ import fastf1
 import requests
 import pandas as pd
 from typing import Dict, List, Optional
-import cache_manager
+from pathlib import Path
+from .cache_manager import CacheManager
 
 class F1DataCollector:
     """Handles data collection from FastF1 and Ergast API"""
     
     def __init__(self, cache_dir: str = "./data/cache"):
-        self.cache_dir = cache_dir
-        fastf1.Cache.enable_cache(cache_dir)
-        self.cache_manager = cache_manager.CacheManager()
+        # Resolve relative cache paths from the project root, not the shell CWD.
+        project_root = Path(__file__).resolve().parents[2]
+        cache_path = Path(cache_dir)
+        if not cache_path.is_absolute():
+            cache_path = project_root / cache_path
+        cache_path.mkdir(parents=True, exist_ok=True)
+        self.cache_dir = str(cache_path)
+        fastf1.Cache.enable_cache(self.cache_dir)
+        self.cache_manager = CacheManager(cache_dir=self.cache_dir)
     
     def get_race_schedule(self, year: int) -> pd.DataFrame:
         """Fetch race schedule for a given year"""
