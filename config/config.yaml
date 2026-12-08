@@ -1,0 +1,31 @@
+data:
+  cache_enabled: true
+  cache_expiry_hours: 24
+  seasons_to_fetch: [2020, 2021, 2022, 2023, 2024]
+  
+api:
+  fastf1:
+    cache_dir: "./data/cache"
+    retry_attempts: 3
+  ergast:
+    base_url: "http://ergast.com/api/f1"
+    
+ml:
+  test_size: 0.2
+  random_state: 42
+  models:
+    race_predictor:
+      n_estimators: 100
+      max_depth: 10
+    lap_time:
+      hidden_layers: [64, 32]
+      
+simulation:
+  default_fuel_load: 110
+  default_tyre_life: 40
+  pit_window_min: 20
+  pit_window_max: 40
+  
+visualization:
+  theme: "plotly_white"
+  color_palette: "f1_team_colors"
