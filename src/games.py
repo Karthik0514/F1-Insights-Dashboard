@@ -225,7 +225,7 @@ def rewind_race(day):
     races = sorted((r["season"], r["round"]) for r in db.rows(
         """SELECT season, round FROM predictions WHERE EXISTS (SELECT 1 FROM results
            WHERE results.season = predictions.season AND results.round = predictions.round
-           AND kind = 'race')"""))
+           AND kind = 'race') ORDER BY season, round"""))[:-1]     # the newest could be a spoiler
     if not races:
         raise UserError("Race data is still being prepared. This page will open by "
                         "itself in a few minutes.", 503)

@@ -82,7 +82,7 @@ def lineup():
 
 def next_race(now=None):
     """The first race that has no result yet and has not long passed."""
-    now = now or datetime.now(timezone.utc)
+    now = now or db.now()
     for race in db.rows("""SELECT * FROM races WHERE NOT EXISTS (
             SELECT 1 FROM results WHERE results.season=races.season
             AND results.round=races.round AND kind='race')
@@ -194,7 +194,7 @@ def record(season=None):
 def health():
     """What the model has learned from, and how much it trusts each expert now."""
     model, summary = _latest.get("model"), record()["summary"]
-    if not model or not summary:
+    if db.moment.get() or not model or not summary:
         return None
     season, round_ = model.trained_through
     race = db.row("SELECT name FROM races WHERE season=? AND round=?", (season, round_))

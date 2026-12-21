@@ -3,6 +3,17 @@
 A web app with Formula 1 results, standings, driver pages and race predictions.
 People can sign up, follow drivers and pick a favorite, whose team color then themes the app.
 
+## Relive: catch up without spoilers
+
+- **Spoiler shield:** hides the newest result on every page, standings included, until you have
+  watched the replay. The server leaves the data out, so nothing is merely covered up. The one
+  exception is the replay you open yourself.
+- **Race replay:** any race since 2023, lap by lap, with places, gaps, tires, safety cars and a
+  written commentary. An action rating says how eventful it was, but not who won.
+- **What if?** Change a driver's real tires and pit stops and see the likely finishing range.
+- **Time machine:** the site as it was on any race morning since 2023. Go through a season race by race.
+- **Pit stops** (on the Standings page): which teams really stop fastest.
+
 ## Games
 
 - **Strategy race:** choose tires and pit stops for the track of the day, then race every
@@ -71,6 +82,7 @@ twice a day, and every 15 minutes while a qualifying or race result is due.
 | `src/games.py` | Daily races, Rewind and leaderboards |
 | `src/openf1.py` | Downloads practice, lap and telemetry data from OpenF1 |
 | `src/insights.py` | Strategy trends, telemetry comparisons and reasons for misses |
+| `src/replay.py` | Replays, commentary, what-ifs, action ratings and pit stop table |
 | `src/admin.py` | The private admin page |
 | `src/media.py` | Finds the photos and videos in `media/` |
 | `src/sync.py` | Downloads and checks data from the Jolpica F1 API |
@@ -104,11 +116,18 @@ Tire wear, pit stop times and safety car rates are fitted to 77,983 laps from 85
 races since 2023. The race itself is a simplification: every car is equally fast, cars do
 not hold each other up and it never rains.
 
+## How far to trust the what-ifs
+
+Your change is priced with the tire and pit stop figures above, then scaled to 68% (plus or minus 8),
+the share seen in real gaps between teammates since 2023, after allowing for pace and grid slot. In 96 pairs
+with very different strategies, the better one on paper really gained time in 71%. Rivals keep
+their real race: traffic and reactions are not simulated. Wet and red-flagged races are left out.
+
 ## Before putting it online
 
 1. Serve it over HTTPS behind a reverse proxy, and set `F1_SECURE_COOKIES=1`.
    Keep the original `Host` header, or logins will be refused. Set
-   `FORWARDED_ALLOW_IPS` to the proxy's address so login limits apply per visitor.
+   `FORWARDED_ALLOW_IPS` to the proxy's address so login and request limits apply per visitor.
 2. Run a single process. The updater and login limits live inside it.
 3. Back up `data/app.db`.
 4. The F1 and OpenF1 data is licensed for **non-commercial use** (CC BY-NC-SA 4.0). To charge

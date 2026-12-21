@@ -385,3 +385,48 @@ footer a { color: inherit; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .map.draw .lap { stroke-dashoffset: 0; }
 }
+
+/* relive: shield banner, replays and what-ifs */
+#banner { background: color-mix(in srgb, var(--accent) 16%, var(--page)); border-bottom: 1px solid var(--line); }
+#banner p { max-width: none; flex: 1 1 300px; }
+#banner .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; padding-block: 10px; }
+.feature { display: grid; gap: 18px; align-content: start; padding: 28px; }
+.feature form { display: grid; gap: 14px; justify-items: start; }
+.feature form label, .feature form select { width: 100%; }
+.promo { border-left: 4px solid var(--accent); }
+.race-card .actions { margin-top: 10px; }
+article.race-card { min-height: 270px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.replay.real .stage { min-height: 520px; }
+.replay.real .car { fill: var(--team); stroke: var(--ink); stroke-width: .5; }
+.replay .car[hidden] { display: none; }
+.real .tower { overflow: clip; }
+.real .tower div { height: 30px; font-size: .875rem; }
+.real .tower div::before { content: ""; position: absolute; left: 6px; top: 7px; bottom: 7px; width: 4px; border-radius: 2px; background: var(--team); }
+.real .tower .gone { opacity: .45; }
+.replay .flag.RED { background: var(--bad); }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 20px; }
+.controls > .btn { min-width: 132px; }
+.scrub { flex: 1 1 200px; display: block; }
+.scrub input { width: 100%; height: 32px; margin: 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
+.speeds { border: 0; }
+.speeds button { min-width: 44px; min-height: 40px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--muted); font-weight: 650; cursor: pointer; }
+.speeds button[aria-pressed=true] { color: var(--ink); border-color: var(--accent); }
+.feed { list-style: none; margin: 0; padding: 0; display: grid; }
+.feed li { display: grid; grid-template-columns: 4.6em 5.4em minmax(0, 1fr); gap: 12px; align-items: baseline; padding: 11px 0; border-bottom: 1px solid var(--line); }
+.feed li.muted, .feed .ending { display: block; }
+.feed .num { color: var(--muted); }
+.feed .tag { justify-self: start; }
+.feed .lead, .feed .finish { font-weight: 650; }
+.answer { border-left: 4px solid var(--team); }
+.swap { display: flex; align-items: center; gap: 28px; }
+.swap b { display: block; font-size: clamp(2.6rem, 8vw, 4.2rem); line-height: 1; font-weight: 780; font-stretch: 114%; font-variant-numeric: tabular-nums; }
+.swap .go { width: 36px; height: 24px; }
+@media (max-width: 860px) {
+  .replay.real .stage { min-height: 0; height: 320px; }
+}
+@media (max-width: 480px) {
+  .feed li { grid-template-columns: 4em minmax(0, 1fr); }
+  .feed .tag { justify-self: start; }
+  .feed li > span:last-child { grid-column: 1 / -1; }
+}

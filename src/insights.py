@@ -33,6 +33,7 @@ def _race(path, season, round_, loaded_at):
                 and by_lap[n][driver] < 1.06 * m]
         if len(gaps) >= 12:
             pace[driver] = 100 * float(np.median(gaps))
+    found = db.row("SELECT payload FROM race_events WHERE season=? AND round=?", (season, round_))
     wet = sum(s["to"] - s["from"] + 1 for c in cars.values() for s in c["stints"]
               if s["tire"] in WET)
     ran = sum(len(c["laps"]) for c in cars.values()) or 1
@@ -43,7 +44,9 @@ def _race(path, season, round_, loaded_at):
         car["first_stop"] = stops[0]["lap"] if stops else None
     distance = max((len(c["laps"]) for c in cars.values()), default=0)
     full = [c for c in cars.values() if len(c["laps"]) > 0.9 * distance]
-    return {"cars": cars, "pace": pace, "wet": wet > 0.05 * ran, "lap": normal, "laps": distance,
+    return {"cars": cars, "pace": pace, "middle": middle,
+            "events": json.loads(found["payload"]) if found else [],
+            "wet": wet > 0.05 * ran, "lap": normal, "laps": distance,
             "stops": float(np.median([c["stops"] for c in full])) if full else 0,
             "lane": float(np.median([c["lane"] for c in full])) if full else 0}
 

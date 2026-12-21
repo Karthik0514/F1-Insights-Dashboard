@@ -13,6 +13,7 @@ Everything here is extra. The app works without it.
 
 import json
 import logging
+import re
 import time
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -117,6 +118,46 @@ def practice_rows(laps, stints):
             for car, t in times.items()}
 
 
+def race_events(messages, ids):
+    """Safety cars, red flags and penalties: [{lap, kind, on, text, driver}]."""
+    out = []
+    for m in sorted(messages, key=lambda m: m["date"]):
+        text, lap = m["message"].upper(), m["lap_number"] or 1
+        if m["category"] == "SafetyCar":
+            kind = "VSC" if text.startswith(("VSC", "VIRTUAL")) else "SC"
+            if "DEPLOYED" in text:
+                out.append({"lap": lap, "kind": kind, "on": True})
+            elif "ENDING" in text or "IN THIS LAP" in text:
+                out.append({"lap": lap, "kind": kind, "on": False})
+        elif text.startswith("RED FLAG"):
+            out.append({"lap": lap, "kind": "RED", "on": True})
+        found = re.match(r"FIA STEWARDS: ((?:\d+ SECOND TIME|DRIVE THROUGH|STOP-AND-GO) PENALTY) "
+                         r"FOR CAR (\d+) \(\w+\)(?: - ([A-Z ]+))?", text)
+        if found:
+            reason = f" for {found[3].strip().lower()}" if found[3] else ""
+            out.append({"lap": lap, "kind": "PENALTY", "on": True, "driver": ids.get(int(found[2])),
+                        "text": found[1].lower().replace(" second time", "-second time") + reason})
+    return out
+
+
+def places(laps, positions):
+    """{car number: place at the end of each lap}, from the official timing feed."""
+    feed, ends = defaultdict(list), defaultdict(dict)
+    for p in sorted(positions, key=lambda p: p["date"]):
+        feed[p["driver_number"]].append((datetime.fromisoformat(p["date"]), p["position"]))
+    for x in sorted(laps, key=lambda x: x["lap_number"]):
+        if x["date_start"]:
+            start, done = datetime.fromisoformat(x["date_start"]), ends[x["driver_number"]]
+            done[x["lap_number"] - 1] = start
+            if x["lap_duration"]:
+                done[x["lap_number"]] = start + timedelta(seconds=x["lap_duration"])
+
+    def place(car, when):               # places settle within a second of crossing the line
+        return next((p for t, p in reversed(feed[car]) if t <= when + timedelta(seconds=1)), None)
+    return {car: [place(car, done[n]) if n in done else None for n in range(1, max(done) + 1)]
+            for car, done in ends.items()}
+
+
 def race_rows(laps, stints, pits):
     """{car number: {"laps": [...], "stints": [...], "pits": [...]}}."""
     times, cars = defaultdict(dict), {}
@@ -196,6 +237,16 @@ def store(key, race, name, table, rows):
                     (key, season, round_, name, int(time.time())))
 
 
+def add_places(rows, found):
+    for car, row in rows.items():
+        row["places"] = found.get(car, [])[:len(row["laps"])]
+
+
+def store_events(race, events):
+    with db.connect() as con:
+        con.execute("INSERT OR REPLACE INTO race_events VALUES (?,?,?)", (*race, json.dumps(events)))
+
+
 def load_session(client, session, race, with_telemetry):
     key, name = session["session_key"], session["session_name"]
     laps = client.get("laps", f"session_key={key}")
@@ -208,6 +259,9 @@ def load_session(client, session, race, with_telemetry):
     elif name == "Race":
         rows = race_rows(laps, client.get("stints", f"session_key={key}"),
                          client.get("pit", f"session_key={key}"))
+        add_places(rows, places(laps, client.get("position", f"session_key={key}")))
+        store_events(race, race_events(client.get("race_control", f"session_key={key}"),
+                                       numbers(*race)))
         store(key, race, name, "race_laps", rows)
     else:
         rows = {}
@@ -226,7 +280,10 @@ def load_session(client, session, race, with_telemetry):
 def due(sessions, now=None):
     """Finished sessions that are not stored yet, newest first."""
     now = now or datetime.now(timezone.utc)
-    have = {r["session_key"] for r in db.rows("SELECT session_key FROM lap_sessions")}
+    # Races stored by an older version of the app lack safety cars and places: load them again.
+    have = {r["session_key"] for r in db.rows("""SELECT session_key FROM lap_sessions s
+        WHERE name != 'Race' OR EXISTS (SELECT 1 FROM race_events e
+                                        WHERE e.season = s.season AND e.round = s.round)""")}
     return sorted((s for s in sessions if s["session_key"] not in have
                    and s["session_name"] in (*PRACTICE, "Qualifying", "Race")
                    and not s.get("is_cancelled")
@@ -241,7 +298,7 @@ def update(stop=lambda: False, loaded=lambda: None):
         return 0
     client, count = Client(), 0
     current = datetime.now(timezone.utc).year
-    done = json.loads(db.get_meta("openf1_complete") or "[]")
+    done = json.loads(db.get_meta("openf1_complete_2") or "[]")
     for year in range(current, FIRST_SEASON - 1, -1):
         if year in done:
             continue
@@ -258,7 +315,7 @@ def update(stop=lambda: False, loaded=lambda: None):
         if finished:
             done.append(year)
             with db.connect() as con:
-                db.set_meta(con, "openf1_complete", json.dumps(done))
+                db.set_meta(con, "openf1_complete_2", json.dumps(done))
     return count
 
 

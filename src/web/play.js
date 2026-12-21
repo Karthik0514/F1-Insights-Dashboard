@@ -122,7 +122,15 @@ export async function picks(_, query) {
 const TIRES = ["SOFT", "MEDIUM", "HARD"];
 const name = (t) => t[0] + t.slice(1).toLowerCase();
 const tire = (t) => html`<span class="tire ${t}">${t[0]}</span>`;
-const strat = { data: null, track: null, daily: true, plan: null };
+const strat = { data: null, track: null, daily: true, plan: null, redraw: null };
+
+// The what-if page uses the same editor with its own track and buttons.
+export function loadEditor(track, plan, redraw) {
+  strat.plan = structuredClone(plan);
+  if (track) Object.assign(strat, { track, redraw, data: { max_stops: 5 } });
+  else strat.redraw();
+}
+export const plan = () => strat.plan;
 
 const stintsOf = (plan, laps) => {
   const ends = [...plan.stops.map((s) => s.lap), laps];
@@ -133,25 +141,30 @@ const strip = (plan, laps) => html`<div class="strip" title="${stintsOf(plan, la
   <span class="muted small">${plan.start[0]}${plan.stops.map((s) => ` ${s.lap} ${s.tire[0]}`).join("")}</span>`;
 const fresh = (t) => ({ start: "MEDIUM", stops: [{ lap: Math.round(t.laps / 2), tire: "HARD" }] });
 
-function bench() {
-  const t = strat.track, stints = stintsOf(strat.plan, t.laps), legal = new Set(stints.map((s) => s.tire)).size > 1;
-  const pace = stints.flatMap((s) => Array.from({ length: s.laps }, (_, age) => loss(t, s.tire, age)));
-  const top = Math.max(1, Math.ceil(Math.max(...pace))), low = Math.min(0, Math.floor(Math.min(...pace) * 2) / 2);
-  const step = [0.5, 1, 2, 5, 10, 25, 50].find((s) => top / s <= 4) || 100, max = Math.ceil(top / step) * step;
+export function editor() {
+  const t = strat.track, stints = stintsOf(strat.plan, t.laps);
   return html`<div class="timeline" id="timeline">${stints.map((s) => html`<div class="stint ${s.tire}" style="flex:${s.laps}">${tire(s.tire)}<span class="muted">${s.laps}</span></div>`)}
     ${strat.plan.stops.map((s, i) => html`<button class="stop" role="slider" data-stop="${i}" style="left:${s.lap / t.laps * 100}%" aria-label="Pit stop ${i + 1}" aria-valuemin="1" aria-valuemax="${t.laps - 1}" aria-valuenow="${s.lap}" aria-valuetext="Lap ${s.lap}"></button>`)}</div>
   <p class="muted small">Drag the white handles to move your pit stops, or select one and use the arrow keys.</p>
   <div class="stints">${stints.map((s, i) => html`<div class="panel stint-card"><strong class="num">Laps ${s.from} to ${s.to}</strong>
     <div class="choice">${TIRES.map((k) => html`<button data-act="tire" data-i="${i}" data-tire="${k}" aria-pressed="${k === s.tire}" aria-label="${name(k)} for stint ${i + 1}">${tire(k)}</button>`)}</div>
     <span class="small ${s.laps > t.tires[s.tire].life ? "warn" : "muted"}">${s.laps > t.tires[s.tire].life ? `Too long: ${name(s.tire).toLowerCase()}s fade after ${t.tires[s.tire].life} laps` : `${name(s.tire)}s last about ${t.tires[s.tire].life} laps here`}</span></div>`)}</div>
-  <div class="actions"><button class="btn slim" data-act="add-stop" ${strat.plan.stops.length >= strat.data.max_stops ? "disabled" : ""}>Add a stop</button><button class="btn slim" data-act="drop-stop" ${strat.plan.stops.length < 2 ? "disabled" : ""}>Remove a stop</button></div>
+  <div class="actions"><button class="btn slim" data-act="add-stop" ${strat.plan.stops.length >= strat.data.max_stops ? "disabled" : ""}>Add a stop</button><button class="btn slim" data-act="drop-stop" ${strat.plan.stops.length < 2 ? "disabled" : ""}>Remove a stop</button></div>`;
+}
+
+function bench() {
+  const t = strat.track, stints = stintsOf(strat.plan, t.laps), legal = new Set(stints.map((s) => s.tire)).size > 1;
+  const pace = stints.flatMap((s) => Array.from({ length: s.laps }, (_, age) => loss(t, s.tire, age)));
+  const top = Math.max(1, Math.ceil(Math.max(...pace))), low = Math.min(0, Math.floor(Math.min(...pace) * 2) / 2);
+  const step = [0.5, 1, 2, 5, 10, 25, 50].find((s) => top / s <= 4) || 100, max = Math.ceil(top / step) * step;
+  return html`${editor()}
   <section class="section"><h3>Seconds lost to tires on each lap</h3><div class="panel">${lineChart({ still: true, series: [{ name: "Lost", color: "var(--s1)", values: pace }], dots: false, labels: pace.map((_, i) => i + 1), titles: pace.map((_, i) => `Lap ${i + 1}`), min: low, max, ticks: Array.from({ length: Math.round(max / step) + 1 }, (_, i) => i * step), format: (v) => `${v.toFixed(2)} s`, label: "Expected time lost to tire choice and wear on each lap, compared with a new medium tire." })}</div></section>
   <p class="error" role="alert">${legal ? "" : "Use at least two different tires. It is the rule in a dry race."}</p>
   <div class="actions">${strat.daily ? html`<button class="btn primary" data-act="enter" ${legal ? "" : "disabled"}>${strat.data.daily.plan ? "Update my entry" : "Enter today's race"}${arrow}</button><button class="btn" data-act="race" ${legal ? "" : "disabled"}>Test it first</button>`
     : html`<button class="btn primary" data-act="race" ${legal ? "" : "disabled"}>Start the race${arrow}</button>`}</div>`;
 }
 function redraw(focus) {
-  $("#bench").innerHTML = put(bench());
+  strat.redraw();
   if (focus) $(focus)?.focus();
 }
 
@@ -166,6 +179,7 @@ function lastRace(last) {
 export async function strategy([trackId], query) {
   const data = await api("strategy"), { daily } = data;
   strat.data = data;
+  strat.redraw = () => { $("#bench").innerHTML = put(bench()); };
   strat.daily = !trackId && query.get("mode") !== "quick";
   strat.track = data.tracks.find((t) => t.id === (strat.daily ? daily.track : trackId || daily.track));
   if (!strat.track) return html`${head("Strategy race", "That track is not available.")}<a class="btn" href="/strategy">Today's race</a>`;

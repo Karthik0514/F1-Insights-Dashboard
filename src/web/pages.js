@@ -1,12 +1,13 @@
 // One function per page. Each returns the page's markup.
 
 import {
-  $, OUTCOME, api, arrow, comparison, current, day, driver, face, finish, followButton, full, head,
-  html, joinActions, lineChart, media, mine, pct, plural, podium, points, predictionTable, put,
+  $, OUTCOME, api, arrow, asOf, comparison, current, day, driver, face, finish, followButton, full, head,
+  hiddenFrom, html, joinActions, lineChart, media, mine, pct, plural, podium, points, predictionTable, put,
   raceIso, resultTable, seasonPicker, standingsTable, state, tag, teamStyle, trackMap, when,
 } from "./core.js";
 import { expertTable, missList, raceStrategies, strategyTab, telemetryTab } from "./insights.js";
 import { podiumSteps } from "./play.js";
+import { pitWallTable } from "./relive.js";
 
 const BASIS = {
   grid: "Uses the official starting grid and only races held before this one.",
@@ -32,14 +33,19 @@ const opening = (circuit, driverId, copy) => {
 };
 
 function hero(d) {
-  const [champion, second] = d.drivers;
+  const [champion, second] = d.drivers, { hidden } = state.status;
+  if (hidden && !d.next) {
+    return opening(hidden.circuit_id, null, html`<p>Round ${hidden.round}, ${hidden.locality}, ${hidden.country}</p><h1>${hidden.name}</h1>
+      <p class="muted">You have not seen this race yet, so its result is hidden everywhere.</p>
+      <div class="actions"><a class="btn primary" href="/replay/${hidden.season}/${hidden.round}">Watch the replay${arrow}</a></div>`);
+  }
   if (d.next) {
     const { race, prediction } = d.next, link = `/race/${race.season}/${race.round}`;
     return opening(race.circuit_id, prediction?.drivers[0].driver.id, html`<p>Round ${race.round}, ${race.locality}, ${race.country}</p><h1>${race.name}</h1>
       <p class="muted">${when(race)}</p>
-      <dl class="facts">${race.started ? html`<div><dt>Status</dt><dd>Awaiting result</dd></div>` : html`<div><dt>Lights out in</dt><dd data-until="${race.start}"></dd></div>`}
+      <dl class="facts">${race.started ? html`<div><dt>Status</dt><dd>${hidden ? "Result hidden" : "Awaiting result"}</dd></div>` : asOf() ? html`<div><dt>It is</dt><dd>Race morning</dd></div>` : html`<div><dt>Lights out in</dt><dd data-until="${race.start}"></dd></div>`}
       ${prediction && html`<div><dt>Our favorite</dt><dd>${prediction.drivers[0].driver.last}, ${pct(prediction.drivers[0].win)}</dd></div>`}</dl>
-      <div class="actions">${race.started ? html`<a class="btn primary" href="${link}">Race details${arrow}</a>` : html`<a class="btn primary" href="/picks">Pick your podium${arrow}</a><a class="btn" href="${link}">Race details</a>`}</div>`);
+      <div class="actions">${hiddenFrom(race.season, race.round) ? html`<a class="btn primary" href="/replay/${race.season}/${race.round}">Watch the race${arrow}</a><a class="btn" href="${link}">Race details</a>` : race.started ? html`<a class="btn primary" href="${link}">Race details${arrow}</a>` : html`<a class="btn primary" href="/picks">Pick your podium${arrow}</a><a class="btn" href="${link}">Race details</a>`}</div>`);
   }
   if (d.finished && champion) {
     return opening(d.last.race.circuit_id, champion.entity_id, html`<p>${d.season} world champion</p><h1>${full(champion.driver)}</h1>
@@ -61,6 +67,8 @@ const followCard = (f) => html`<article class="panel follow-card" style="${teamS
 export async function home() {
   const d = await api("home"), { me } = state;
   return html`<div class="stack">${hero(d)}
+    ${!state.status.hidden && state.status.latest.length > 0 && html`<section class="panel feature promo"><h2>Missed a race?</h2><p>Hide the result on every page, then watch the real race unfold lap by lap. Or go back to any race morning and change a team's strategy.</p>
+      <div class="actions"><button class="btn primary" data-act="shield-on">Hide the latest result</button><a class="btn" href="/relive">See what you can relive${arrow}</a></div></section>`}
     ${d.last && html`<section class="section"><div class="title"><h2>${d.last.race.name} podium</h2><a href="/race/${d.last.race.season}/${d.last.race.round}">Full result</a></div>${podiumSteps(d.last.podium.map((r) => r.driver), (x) => html`<small>${x.team}</small>`)}</section>`}
     <section class="section"><div class="title"><h2>Your drivers</h2>${me && html`<a href="/drivers/${d.season}">Find drivers</a>`}</div>
     ${d.followed.length ? html`<div class="cols">${d.followed.map(followCard)}</div>` : html`<div class="panel empty"><p>${me
@@ -144,7 +152,7 @@ export async function races([value]) {
       const picture = state.status.media.circuits[r.circuit_id];
       return html`<a class="panel race-card rise" style="--i:${i}" href="/race/${r.season}/${r.round}">${picture && media(picture)}${trackMap(r.circuit_id, "hover")}<span class="round">${r.round}</span>
       <h3>${r.name}</h3><span class="muted small">${day(raceIso(r), { day: "numeric", month: "short" })}, ${r.locality}${r.sessions.Sprint && ", sprint weekend"}</span>
-      <span class="small">${r.winner ? html`Won by <strong>${r.winner.last}</strong>` : html`<span class="muted">${r.started ? "Awaiting result" : "Upcoming"}</span>`}</span></a>`;
+      <span class="small">${r.winner ? html`Won by <strong>${r.winner.last}</strong>` : html`<span class="muted">${hiddenFrom(r.season, r.round) && r.started ? "Result hidden" : r.started ? "Awaiting result" : "Upcoming"}</span>`}</span></a>`;
     })}</div>`;
 }
 
@@ -173,7 +181,9 @@ export async function race([season, round], query) {
   ].filter((t) => t[2]);
   const tab = tabs.find((t) => t[0] === query.get("tab")) || tabs[0];
   const winners = d.results.slice(0, 3).map((x) => x.driver);
-  return html`${head(r.name, `Round ${r.round}. ${r.circuit_name}, ${r.locality}, ${r.country}. ${when(r)}.`, html`<a class="btn" href="/races/${season}">All ${season} races</a>`)}
+  const link = `${season}/${round}`, hidden = hiddenFrom(r.season, r.round);
+  const more = (hidden || d.strategies.rows.length > 0) && html`<div class="actions" style="margin-bottom:32px"><a class="btn primary" href="/replay/${link}">Watch the replay${arrow}</a>${!hidden && html`<a class="btn" href="/whatif/${link}">What if they had pitted earlier?</a>`}</div>`;
+  return html`${head(r.name, `Round ${r.round}. ${r.circuit_name}, ${r.locality}, ${r.country}. ${when(r)}.`, html`<a class="btn" href="/races/${season}">All ${season} races</a>`)}${more}
     <div class="cols" style="margin-bottom:48px;align-items:center">${trackMap(r.circuit_id, "draw")}${winners.length === 3 && podiumSteps(winners, (x) => html`<small>${x.team}</small>`)}</div>
     <div class="section"><div class="tabs">${tabs.map((t) => html`<a href="/race/${season}/${round}?tab=${t[0]}" ${current(t === tab)}>${t[1]}</a>`)}</div>${tab[3]()}</div>`;
 }
@@ -196,10 +206,11 @@ function titleRace({ rounds, series }) {
 export async function standings([value], query) {
   const season = await seasonOr(value), d = await api(`standings/${season}`), base = `/standings/${season}`;
   document.title = `Standings ${season}`;
-  const teams = query.get("view") === "constructors";
+  const view = ["constructors", "pits"].includes(query.get("view")) ? query.get("view") : "drivers", teams = view === "constructors";
+  const table = view === "pits" ? pitWallTable(await api(`pitwall/${season}`)) : teams ? standingsTable(d.constructors, "constructor") : html`<div class="stack">${titleRace(d.chart)}${standingsTable(d.drivers, "driver")}</div>`;
   return html`${head("Standings", null, seasonPicker("/standings", season))}
-    ${d.drivers.length ? html`<div class="section" style="gap:24px"><div class="tabs"><a href="${base}" ${current(!teams)}>Drivers</a><a href="${base}?view=constructors" ${current(teams)}>Constructors</a></div>
-    ${teams ? standingsTable(d.constructors, "constructor") : html`<div class="stack">${titleRace(d.chart)}${standingsTable(d.drivers, "driver")}</div>`}</div>`
+    ${d.drivers.length ? html`<div class="section" style="gap:24px"><div class="tabs"><a href="${base}" ${current(view === "drivers")}>Drivers</a><a href="${base}?view=constructors" ${current(teams)}>Constructors</a><a href="${base}?view=pits" ${current(view === "pits")}>Pit stops</a></div>
+    ${table}</div>`
     : empty(`Standings appear after the first race of ${season}.`)}`;
 }
 
@@ -279,6 +290,7 @@ export const about = () => html`${head("About F1 Insights")}<div class="stack">
   <section class="section"><h2>Where the data comes from</h2><p>Results come from the community-run <a href="https://github.com/jolpica/jolpica-f1">Jolpica F1 API</a>, licensed <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>. After each download we check that every driver's race and sprint points add up to the official championship table.</p></section>
   <section class="section"><h2>How predictions work</h2><p>The model scores each driver on their grid slot, recent finishes, recent grid slots and their team's recent finishes. Before each race, four versions of the model score every driver from their starting place, recent results, qualifying gaps and race pace in practice. After the race, the versions that rated the real podium highest gain trust, so the model keeps adjusting by itself. It also studies big misses. Breakdowns, slow pace and extra pit stops are found in the timing data and shown on each race page, and one version ignores results spoiled by breakdowns and crashes. It cannot foresee weather, crashes or the strategy a team will choose, and plans from our strategy game never affect it. Treat it as fun and not as betting advice.</p></section>
   <section class="section"><h2>How strategy races work</h2><p>Tire wear, pit stop times and safety car rates are fitted to real laps from <a href="https://openf1.org">OpenF1</a> (CC BY-NC-SA 4.0). The best plan fans have raced at each track joins later races as the Fan Playbook, without anyone's name. If it proves faster than the AI Strategist's own plan over hundreds of simulated races, the AI adopts it. Every car is equally fast. The AI Strategist checks every legal combination of tires and pit laps for a normal race, but like you it cannot know about safety cars or unusual wear in advance.</p></section>
+  <section class="section"><h2>How replays and what-ifs work</h2><p>Replays use official lap times, places, tires and race control messages from OpenF1. The commentary is written by rules from that data, so it can miss things the cameras saw. The what-if machine keeps every other car's real race and prices your change with our tire and pit stop figures. It gives a likely range, not a fact.</p><p>The spoiler shield and time machine work on our server: hidden results are never sent to the page, except the replay you choose to open. The strategy games always use today's data.</p></section>
   <section class="section"><h2>Track maps and pictures</h2><p>Track outlines come from the <a href="https://github.com/bacinger/f1-circuits">f1-circuits</a> project (MIT license).</p>${state.status.media.credits && html`<p style="white-space:pre-line">${state.status.media.credits}</p>`}</section>
   <section class="section"><h2>What we store about you</h2><p>Your email, display name, a hashed password and recovery code, the drivers you follow, your picks and your strategies. Your display name appears on leaderboards and in other fans' strategy races. We also note the days you visit, and count page views without linking them to anyone. One cookie keeps you logged in. There are no ads or outside trackers. Deleting your account removes all of it.</p></section>
   <section class="section"><h2>Unofficial</h2><p>This app is not associated with Formula 1, the FIA or any team. F1 and related marks belong to their owners.</p></section></div>`;

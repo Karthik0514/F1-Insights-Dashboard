@@ -1,7 +1,9 @@
 """SQLite storage. One short-lived connection per operation."""
 
+import contextvars
 import sqlite3
 from contextlib import contextmanager
+from datetime import datetime, timezone
 
 from . import config
 
@@ -47,6 +49,8 @@ CREATE TABLE IF NOT EXISTS practice (
 CREATE TABLE IF NOT EXISTS race_laps (
     season INTEGER, round INTEGER, driver_id TEXT, payload TEXT NOT NULL,
     PRIMARY KEY (season, round, driver_id));
+CREATE TABLE IF NOT EXISTS race_events (
+    season INTEGER, round INTEGER, payload TEXT NOT NULL, PRIMARY KEY (season, round));
 CREATE TABLE IF NOT EXISTS telemetry (
     season INTEGER, round INTEGER, driver_id TEXT, payload TEXT NOT NULL,
     PRIMARY KEY (season, round, driver_id));
@@ -104,6 +108,45 @@ CREATE TABLE IF NOT EXISTS activity (
 """
 
 
+# The time machine and the spoiler shield. When set to (season, round, clock), every read
+# sees the data as it was before that race: later results, standings and laps do not exist.
+# The clock is the time to pretend it is, or None for the real time.
+moment = contextvars.ContextVar("moment", default=None)
+
+
+def now():
+    """The current time, or the chosen morning in the time machine."""
+    return (moment.get() or (0, 0, None))[2] or datetime.now(timezone.utc)
+
+
+def _travel(con, season, round_):
+    """Cover the race tables with temporary views that hide the future.
+
+    SQLite looks up temporary names first, so every existing query is filtered without
+    knowing about it. Standings are added up again from the results known by then.
+    """
+    s, r = int(season), int(round_)
+    before = f"(season < {s} OR (season = {s} AND round < {r}))"
+    by_now = f"(season < {s} OR (season = {s} AND round <= {r}))"
+    totals = " UNION ALL ".join(f"""SELECT season, '{kind}' AS kind, {column} AS entity_id,
+        SUM(points) AS points, SUM(kind='race' AND position=1) AS wins,
+        SUM(kind='race' AND position=2) AS seconds, SUM(kind='race' AND position=3) AS thirds
+        FROM temp.results WHERE season = {s} GROUP BY season, {column}"""
+                                for kind, column in (("driver", "driver_id"),
+                                                     ("constructor", "constructor_id")))
+    filters = {"races": f"season <= {s}", "season_drivers": f"season <= {s}",
+               "results": f"{before} OR (kind = 'sprint' AND {by_now})",
+               "qualifying": by_now, "practice": by_now, "telemetry": by_now,
+               "predictions": by_now, "race_laps": before, "race_events": before,
+               "lap_sessions": f"{before} OR (name != 'Race' AND {by_now})"}
+    for table, visible in filters.items():
+        con.execute(f"CREATE TEMP VIEW {table} AS SELECT * FROM main.{table} WHERE {visible}")
+    con.execute(f"""CREATE TEMP VIEW standings AS SELECT * FROM main.standings WHERE season < {s}
+        UNION ALL SELECT season, kind, entity_id, ROW_NUMBER() OVER (PARTITION BY kind
+            ORDER BY points DESC, wins DESC, seconds DESC, thirds DESC, entity_id), points, wins
+        FROM ({totals})""")
+
+
 def init():
     config.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with connect() as con:
@@ -117,6 +160,8 @@ def connect():
     con = sqlite3.connect(config.DB_PATH, timeout=15)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys=ON")
+    if moment.get():
+        _travel(con, *moment.get()[:2])
     try:
         with con:
             yield con

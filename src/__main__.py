@@ -14,7 +14,7 @@ def main():
     db.init()
     if command == "serve":
         import uvicorn
-        uvicorn.run("src.app:app", host=config.HOST, port=config.PORT)
+        uvicorn.run("src.app:app", host=config.HOST, port=config.PORT, server_header=False)
     elif command == "sync":
         print("Updated seasons:", sync.sync(force=True))
     elif command == "check":

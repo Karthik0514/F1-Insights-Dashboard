@@ -6,6 +6,7 @@ import secrets
 import sqlite3
 import threading
 import time
+import unicodedata
 
 from argon2 import PasswordHasher
 from argon2.exceptions import Argon2Error
@@ -98,12 +99,30 @@ def _start_session(con, user_id):
     return token
 
 
+RESERVED = ("admin", "moderator", "official", "support", "f1insights", "aistrategist", "aimodel",
+            "ourmodel", "fanplaybook", "thefia", "formula1", "formulaone")
+
+
+def _misleading(name):
+    """Whether a display name could pass for the site itself, or imitates other letters."""
+    scripts = {unicodedata.name(c, "?").split()[0] for c in name if c.isalpha()}
+    if len(scripts & {"LATIN", "CYRILLIC", "GREEK", "ARMENIAN", "CHEROKEE"}) > 1:
+        return True
+    plain = "".join(c for c in unicodedata.normalize("NFKD", name.casefold()) if c.isalnum())
+    lookalike = plain.translate(str.maketrans("013457", "oieast"))
+    return any(p.startswith(RESERVED) for p in (plain, lookalike)) or (
+        re.split(r"\W+", name.casefold())[0] == "ai")
+
+
 def sign_up(email, name, password, ip):
-    email, name = email.strip().lower(), " ".join(name.split())
+    email = email.strip().lower()
+    name = " ".join(unicodedata.normalize("NFKC", name).split())
     if len(email) > 254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise UserError("Enter a valid email address.")
     if not re.fullmatch(r"[\w .'-]{2,24}", name):
         raise UserError("Use 2 to 24 letters, numbers or spaces for the display name.")
+    if _misleading(name):
+        raise UserError("That display name could be mistaken for someone else. Choose another.")
     _check_password(password)
     signups.hit(f"signup:{ip}")
     code, password_hash = _new_recovery_code(), _hash(password)

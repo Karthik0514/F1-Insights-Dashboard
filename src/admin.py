@@ -20,7 +20,7 @@ SESSION_HOURS = 12
 STARTED = time.time()
 PAGES = {"home", "play", "strategy", "picks", "simulator", "leaderboards", "predictions",
          "races", "race", "standings", "drivers", "driver", "login", "signup", "reset",
-         "account", "about"}
+         "account", "about", "relive", "replay", "whatif"}
 
 attempts = auth.Throttle(5, 900)
 all_attempts = auth.Throttle(40, 900)

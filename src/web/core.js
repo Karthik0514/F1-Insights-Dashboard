@@ -9,13 +9,25 @@ export const html = (parts, ...values) =>
   new Safe(parts.reduce((out, part, i) => out + put(values[i - 1]) + part));
 
 export const $ = (selector) => document.querySelector(selector);
-export const state = { me: null, tracks: {}, status: { seasons: [], updated: null, problems: 0, media: { drivers: {}, circuits: {}, scenes: {}, credits: "" } } };
+export const state = { me: null, tracks: {}, status: { seasons: [], latest: [], hidden: null, updated: null, problems: 0, media: { drivers: {}, circuits: {}, scenes: {}, credits: "" } } };
+
+// The spoiler shield ("seen", the last race the fan knows about) and the time machine
+// ("asOf") live in this browser. The server then leaves out everything later.
+export function remember(name, value) {
+  if (value) localStorage.setItem(name, value); else localStorage.removeItem(name);
+}
+export const asOf = () => localStorage.getItem("asOf");
+export const hiddenFrom = (season, round) => {
+  const h = state.status.hidden;
+  return Boolean(h) && (season > h.season || (season === h.season && round >= h.round));
+};
+const hiding = () => Object.fromEntries([["X-As-Of", asOf()], ["X-Seen", localStorage.getItem("seen")]].filter((h) => h[1]));
 
 export async function api(path, method = "GET", body) {
   let response;
   try {
     response = await fetch(`/api/${path}`, {
-      method, headers: body ? { "Content-Type": "application/json" } : {},
+      method, headers: body ? { "Content-Type": "application/json" } : method === "GET" ? hiding() : {},
       body: body && JSON.stringify(body),
     });
   } catch {

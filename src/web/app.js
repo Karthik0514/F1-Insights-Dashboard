@@ -4,17 +4,19 @@ import { $, api, current, head, hideReadout, html, put, state } from "./core.js"
 import { enhance, setAccent, still } from "./motion.js";
 import * as pages from "./pages.js";
 import * as games from "./play.js";
+import * as past from "./relive.js";
 
 const ROUTES = {
   "": [pages.home, "F1 Insights"], predictions: [pages.predictions, "Predictions"],
   simulator: [pages.simulator, "Starting grid simulator"], picks: [games.picks, "Podium picks"],
   play: [games.play, "Play"], strategy: [games.strategy, "Strategy race"], leaderboards: [games.leaderboards, "Leaderboards"],
+  relive: [past.relive, "Relive"], replay: [past.replay, "Replay"], whatif: [past.whatIf, "What if?"],
   races: [pages.races, "Races"], race: [pages.race, "Race"], standings: [pages.standings, "Standings"],
   drivers: [pages.drivers, "Drivers"], driver: [pages.driverPage, "Driver"], login: [pages.login, "Log in"],
   signup: [pages.signup, "Sign up"], reset: [pages.reset, "Reset your password"],
   account: [pages.account, "Your account"], about: [pages.about, "About"],
 };
-const NAV = [["", "Home"], ["play", "Play"], ["predictions", "Predictions"],
+const NAV = [["", "Home"], ["play", "Play"], ["relive", "Relive"], ["predictions", "Predictions"],
   ["races", "Races"], ["standings", "Standings"], ["drivers", "Drivers"]];
 const main = $("#main");
 const segments = () => location.pathname.split("/").filter(Boolean).map((s) => {
@@ -24,11 +26,14 @@ const segments = () => location.pathname.split("/").filter(Boolean).map((s) => {
 function paintChrome() {
   const { me, status } = state, here = segments()[0] || "";
   const favorite = me?.favorite, own = here === "driver" && segments()[1] === favorite;
-  const active = own ? "my" : { race: "races", driver: "drivers", strategy: "play", picks: "play", simulator: "play", leaderboards: "play" }[here] || here;
+  const active = own ? "my" : { race: "races", driver: "drivers", strategy: "play", picks: "play", simulator: "play", leaderboards: "play", replay: "relive", whatif: "relive" }[here] || here;
   $("#nav").innerHTML = put([NAV.map(([path, name]) => html`<a href="/${path}" ${current(path === active)}>${name}</a>`),
     favorite && html`<a href="/driver/${favorite}?tab=telemetry" ${current(own)}>My driver</a>`]);
   $("#account").innerHTML = put(me ? html`<a href="/account" ${current(here === "account")}>${me.name}</a>`
     : html`<a href="/login">Log in</a><a class="btn primary slim" href="/signup">Sign up</a>`);
+  const notice = put(past.banner());
+  $("#banner").innerHTML = notice;
+  $("#banner").hidden = !notice;
   const tab = $("#nav [aria-current]");
   if (tab) $("#nav").scrollLeft = tab.offsetLeft - ($("#nav").clientWidth - tab.offsetWidth) / 2;
   const updated = status.updated && new Date(status.updated * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -51,7 +56,13 @@ async function render({ stay = false, focus } = {}) {
   let view;
   try {
     // Counted once per page change, without saying who looked.
-    state.status = await api(stay ? "status" : `status?page=${encodeURIComponent(name || "home")}`);
+    const ask = stay ? "status" : `status?page=${encodeURIComponent(name || "home")}`;
+    try { state.status = await api(ask); } catch (error) {
+      if (error.status !== 404) throw error;
+      past.goBack();                      // the remembered race is not on record any more
+      past.shieldOff();
+      state.status = await api(ask);
+    }
     setAccent(state.me?.team || state.status.leader_team);
     if (id !== visit) return undefined;
     const [page, title] = Object.hasOwn(ROUTES, name) ? ROUTES[name] : [];
@@ -69,6 +80,7 @@ async function render({ stay = false, focus } = {}) {
     main.innerHTML = put(view);
     paintChrome();
     if (!stay) scrollTo(0, 0);
+    past.ready();
     enhance(main, { first: !stay, onDone: () => render({ stay: true }) });
   };
   // Cross-fade between pages where the browser supports it.
@@ -140,6 +152,16 @@ const actions = {
   },
   race: games.startRace,
   replay: games.watchDaily,
+  "play-race": past.playRace,
+  speed: past.setSpeed,
+  try: past.tryPlan,
+  "real-plan": past.realPlan,
+  "best-plan": past.bestPlan,
+  "shield-on"() { past.shieldOn(); toast("Shield is on"); return render({ stay: true, focus: "[data-act=shield-off]" }); },
+  "shield-off"() { past.shieldOff(); toast("Shield is off"); return render({ stay: true, focus: "[data-act=shield-on]" }); },
+  seen(data) { past.seen(data); return data.go ? go(data.go) : render(); },
+  travel(data) { past.travelTo(data); return go("/"); },
+  return() { past.goBack(); toast("Back to today"); return go("/relive"); },
   skip: games.skipReplay,
   pause(_, button) {
     const video = $(".opening video");
@@ -149,6 +171,7 @@ const actions = {
 };
 
 const forms = {
+  async travel(values) { past.travelTo(values); return go("/"); },
   async login(values) { await api("login", "POST", values); await loadMe(); return go("/"); },
   async signup(values) { return showCode((await api("signup", "POST", values)).recovery_code); },
   async reset(values) { return showCode((await api("reset", "POST", values)).recovery_code); },

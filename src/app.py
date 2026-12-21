@@ -1,5 +1,6 @@
 """Web application: JSON API plus the static front end."""
 
+import ipaddress
 import json
 import logging
 import mimetypes
@@ -7,17 +8,18 @@ import re
 import threading
 import time
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import timedelta
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import (admin, auth, config, db, games, insights, media, openf1, predictions, strategy,
-               sync)
+from . import (admin, auth, config, db, games, insights, media, openf1, predictions, replay,
+               strategy, sync)
 from .auth import UserError
 
 log = logging.getLogger("f1.app")
@@ -41,6 +43,10 @@ def _background():
             games.learn_plans()
         except Exception:
             log.exception("Could not learn from fan strategies")
+        try:
+            replay.ratings()                    # the first time takes a few seconds
+        except Exception:
+            log.exception("Could not rate the races")
         _stop.wait(wait)
 
 
@@ -115,7 +121,101 @@ class LimitBody:
         return await self.app(scope, replay, send)
 
 
+class LimitRate:
+    """Allow each visitor a generous number of API requests per minute, and no more."""
+
+    READS, WRITES = 400, 120
+
+    def __init__(self, app):
+        self.app, self.minute, self.seen = app, 0, {}
+
+    @staticmethod
+    def visitor(scope):
+        host = (scope.get("client") or ("unknown",))[0]
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            return host
+        # One household or attacker can own a whole IPv6 /64.
+        return str(address) if address.version == 4 else int(address) >> 64
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"].startswith("/api/"):
+            minute, read = int(time.monotonic() // 60), scope["method"] in ("GET", "HEAD")
+            if minute != self.minute:
+                self.minute, self.seen = minute, {}
+            key = (self.visitor(scope), read)
+            self.seen[key] = self.seen.get(key, 0) + 1
+            if self.seen[key] > (self.READS if read else self.WRITES):
+                return await JSONResponse(
+                    {"error": "That is a lot of requests. Wait a minute and try again."}, 429,
+                    {"Retry-After": "60"})(scope, receive, send)
+        return await self.app(scope, receive, send)
+
+
+# Pages that can be seen as they were before a race. The games always use real data, but
+# the picks page has to respect the spoiler shield.
+TIMELESS = re.compile(r"/api/(home|status|(races|standings|drivers|predictions|pitwall)/.+"
+                      r"|driver/.+)")
+
+
+def _moment(as_of, seen):
+    """What to hide: (season, round, clock) for db.moment, or None.
+
+    as_of is the race whose morning a time traveler is in. seen is the last race a fan with
+    the spoiler shield knows about: everything from the first unseen result on is hidden.
+    """
+    def race(text):
+        found = re.fullmatch(r"(\d{4})-(\d{1,2})", text)
+        found = found and db.row("SELECT * FROM races WHERE season=? AND round=?",
+                                 (int(found[1]), int(found[2])))
+        if not found:
+            raise UserError("That race does not exist.", 404)
+        return found
+    hide = None
+    if seen:
+        last = race(seen)
+        missed = db.row("""SELECT season, round FROM results WHERE kind='race'
+                           AND (season, round) > (?, ?) ORDER BY season, round LIMIT 1""",
+                        (last["season"], last["round"]))
+        hide = missed and (missed["season"], missed["round"], None)
+    if as_of:
+        chosen = race(as_of)
+        clock = sync.race_start(chosen) - timedelta(hours=4)
+        there = (chosen["season"], chosen["round"], clock)
+        hide = there if not hide or there[:2] <= hide[:2] else (*hide[:2], clock)
+    return hide
+
+
+class Travel:
+    """Show one request the data of another day. Nothing is changed or stored."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] != "GET":
+            return await self.app(scope, receive, send)
+        headers = {k: v.decode("latin-1") for k, v in scope["headers"]
+                   if k in (b"x-as-of", b"x-seen")}
+        travels = bool(TIMELESS.fullmatch(scope["path"]))
+        as_of, seen = travels and headers.get(b"x-as-of"), headers.get(b"x-seen")
+        if not (as_of or seen) or not (travels or scope["path"] == "/api/picks"):
+            return await self.app(scope, receive, send)
+        try:
+            hide = await run_in_threadpool(_moment, as_of, seen)
+        except UserError as exc:
+            return await JSONResponse({"error": str(exc)}, exc.status)(scope, receive, send)
+        token = db.moment.set(hide)
+        try:
+            return await self.app(scope, receive, send)
+        finally:
+            db.moment.reset(token)
+
+
+app.add_middleware(Travel)
 app.add_middleware(LimitBody)
+app.add_middleware(LimitRate)
 
 
 @app.middleware("http")
@@ -130,6 +230,8 @@ async def protect(request: Request, call_next):
     if config.SECURE_COOKIES:
         response.headers["Strict-Transport-Security"] = "max-age=31536000"
     response.headers["Referrer-Policy"] = "same-origin"
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    response.headers["Permissions-Policy"] = "camera=(), geolocation=(), microphone=(), payment=()"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
         "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
@@ -146,6 +248,11 @@ async def user_error(_request, exc):
 @app.exception_handler(RequestValidationError)
 async def bad_input(_request, _exc):
     return JSONResponse({"error": "Some of the information was missing or not valid."}, 422)
+
+
+@app.exception_handler(OverflowError)
+async def absurd_number(_request, _exc):
+    return JSONResponse({"error": "There is nothing with that number."}, 404)
 
 
 @app.exception_handler(Exception)
@@ -209,7 +316,7 @@ def _race(season, round_):
 def _race_view(race):
     start = sync.race_start(race)
     return {**race, "sessions": json.loads(race["sessions"]), "start": start.isoformat(),
-            "started": start <= datetime.now(timezone.utc)}
+            "started": start <= db.now()}
 
 
 def _driver_view(driver_id, names, teams, constructor=None):
@@ -296,6 +403,17 @@ def home(user=Depends(current_user)):
         "record": predictions.record(season)["summary"], "followed": followed}
 
 
+def _latest_result():
+    """The newest races with a result, so that the shield knows what to hide. No outcomes."""
+    token = db.moment.set(None)
+    try:
+        return db.rows("""SELECT DISTINCT season, round, races.name FROM results
+            JOIN races USING (season, round) WHERE kind='race'
+            ORDER BY season DESC, round DESC LIMIT 2""")
+    finally:
+        db.moment.reset(token)
+
+
 @app.get("/api/status")
 def status(page: str = "", user=Depends(current_user)):
     if page:
@@ -306,7 +424,9 @@ def status(page: str = "", user=Depends(current_user)):
     leader = db.row("""SELECT r.constructor_id AS team FROM standings s JOIN results r
         ON r.driver_id = s.entity_id AND r.season = s.season WHERE s.kind='driver'
         AND s.position = 1 ORDER BY s.season DESC, r.round DESC LIMIT 1""")
-    return {"media": media.manifest(), "leader_team": leader and leader["team"],
+    hidden = db.moment.get()
+    return {"hidden": hidden and _race(*hidden[:2]), "latest": _latest_result(),
+            "media": media.manifest(), "leader_team": leader and leader["team"],
             "updated": int(updated) if updated else None, "problems": problems,
             "seasons": _seasons(), "first_predicted": predictions.FIRST_PREDICTED_SEASON}
 
@@ -457,6 +577,61 @@ def prediction_record(season: int):
             "next": {"race": _race_view(upcoming),
                      "prediction": _prediction(upcoming["season"], upcoming["round"])}
             if upcoming else None}
+
+
+# --------------------------------------------------------------------- replays
+
+@app.get("/api/pitwall/{season}")
+def pit_wall(season: int):
+    _known_season(season)
+    found, teams = replay.pit_wall(season), _team_names()
+    return {"season": season, "first_season": openf1.FIRST_SEASON, "races": found["races"],
+            "teams": [{**t, "team": teams.get(t["team_id"])} for t in found["teams"]]}
+
+
+@app.get("/api/relive/{season}")
+def relive(season: int):
+    """Races that can be replayed, with a rating that gives nothing away."""
+    _known_season(season)
+    rated = replay.ratings()
+    held = {r["round"] for r in db.rows(
+        "SELECT DISTINCT round FROM results WHERE season=? AND kind='race'", (season,))}
+    stored = {r["round"] for r in db.rows("""SELECT round FROM lap_sessions JOIN race_events
+        USING (season, round) WHERE season=? AND name='Race'""", (season,))}
+    return {"season": season, "first_season": openf1.FIRST_SEASON, "races": [
+        {"season": season, "round": r["round"], "name": r["name"], "circuit_id": r["circuit_id"],
+         "locality": r["locality"], "date": r["date"], "replay": r["round"] in stored,
+         "action": rated.get((season, r["round"]))}
+        for r in db.rows("SELECT * FROM races WHERE season=? ORDER BY round", (season,))
+        if r["round"] in held]}
+
+
+@app.get("/api/replay/{season}/{round_}")
+def race_replay(season: int, round_: int):
+    race = _race(season, round_)
+    names, teams = _driver_names(), _team_names()
+    team = {r["driver_id"]: r["constructor_id"] for r in db.rows(
+        "SELECT * FROM results WHERE season=? AND round=? AND kind='race'", (season, round_))}
+    found = replay.replay(season, round_, lambda d: (names.get(d) or {}).get("family_name", d))
+    if not found:
+        raise UserError("There is no replay of this race. They start in 2023, and new races "
+                        "are ready about an hour after the finish.", 404)
+    for d in found["drivers"]:
+        d["driver"] = _driver_view(d["id"], names, teams, team[d["id"]])
+    following = db.row("SELECT season, round, name FROM races WHERE season=? AND round=?",
+                       (season, round_ + 1))
+    return {"race": race, "action": replay.ratings().get((season, round_)), "next": following,
+            **found}
+
+
+@app.get("/api/whatif/{season}/{round_}")
+def what_if_info(season: int, round_: int):
+    race = _race(season, round_)
+    found = replay.what_if_info(season, round_, race["circuit_id"])
+    names, teams, current = _driver_names(), _team_names(), _driver_teams(season)
+    for d in found.get("drivers", []):
+        d["driver"] = _driver_view(d["id"], names, teams, current.get(d["id"]))
+    return {"race": race, **found}
 
 
 class Grid(BaseModel):
@@ -700,6 +875,21 @@ class Plan(BaseModel):
 class QuickRace(BaseModel):
     track: str
     plan: Plan
+
+
+class WhatIf(BaseModel):
+    driver: str
+    plan: Plan
+
+
+@app.post("/api/whatif/{season}/{round_}")
+def what_if(season: int, round_: int, body: WhatIf):
+    race = _race(season, round_)
+    try:
+        return replay.what_if(season, round_, race["circuit_id"], body.driver,
+                              body.plan.model_dump())
+    except ValueError as exc:
+        raise UserError(str(exc)) from None
 
 
 def _track_names():
