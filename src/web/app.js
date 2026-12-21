@@ -23,8 +23,10 @@ const segments = () => location.pathname.split("/").filter(Boolean).map((s) => {
 
 function paintChrome() {
   const { me, status } = state, here = segments()[0] || "";
-  const active = { race: "races", driver: "drivers", strategy: "play", picks: "play", simulator: "play", leaderboards: "play" }[here] || here;
-  $("#nav").innerHTML = put(NAV.map(([path, name]) => html`<a href="/${path}" ${current(path === active)}>${name}</a>`));
+  const favorite = me?.favorite, own = here === "driver" && segments()[1] === favorite;
+  const active = own ? "my" : { race: "races", driver: "drivers", strategy: "play", picks: "play", simulator: "play", leaderboards: "play" }[here] || here;
+  $("#nav").innerHTML = put([NAV.map(([path, name]) => html`<a href="/${path}" ${current(path === active)}>${name}</a>`),
+    favorite && html`<a href="/driver/${favorite}?tab=telemetry" ${current(own)}>My driver</a>`]);
   $("#account").innerHTML = put(me ? html`<a href="/account" ${current(here === "account")}>${me.name}</a>`
     : html`<a href="/login">Log in</a><a class="btn primary slim" href="/signup">Sign up</a>`);
   const tab = $("#nav [aria-current]");
@@ -48,7 +50,8 @@ async function render({ stay = false, focus } = {}) {
   paintChrome();
   let view;
   try {
-    state.status = await api("status");
+    // Counted once per page change, without saying who looked.
+    state.status = await api(stay ? "status" : `status?page=${encodeURIComponent(name || "home")}`);
     setAccent(state.me?.team || state.status.leader_team);
     if (id !== visit) return undefined;
     const [page, title] = Object.hasOwn(ROUTES, name) ? ROUTES[name] : [];
@@ -185,6 +188,12 @@ document.addEventListener("click", async (event) => {
 
 document.addEventListener("change", ({ target }) => {
   if (target.dataset.nav) go(`${target.dataset.nav}/${target.value}`);
+  if (target.dataset.query) {
+    const query = new URLSearchParams(location.search);
+    query.set(target.dataset.query, target.value);
+    history.pushState(null, "", `${location.pathname}?${query}`);
+    render({ stay: true, focus: `[data-query="${target.dataset.query}"]` });
+  }
 });
 
 document.addEventListener("submit", async (event) => {

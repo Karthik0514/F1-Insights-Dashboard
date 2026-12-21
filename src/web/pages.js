@@ -5,12 +5,14 @@ import {
   html, joinActions, lineChart, media, mine, pct, plural, podium, points, predictionTable, put,
   raceIso, resultTable, seasonPicker, standingsTable, state, tag, teamStyle, trackMap, when,
 } from "./core.js";
+import { expertTable, missList, raceStrategies, strategyTab, telemetryTab } from "./insights.js";
 import { podiumSteps } from "./play.js";
 
 const BASIS = {
   grid: "Uses the official starting grid and only races held before this one.",
   qualifying: "Uses the qualifying order. Grid penalties are not included.",
-  form: "Uses recent form only. It will update after qualifying.",
+  form: "Uses recent form only. It will update after practice and qualifying.",
+  practice: "Uses recent form and race pace in practice. It will update after qualifying.",
 };
 const SESSIONS = {
   FirstPractice: "Practice 1", SecondPractice: "Practice 2", ThirdPractice: "Practice 3",
@@ -81,6 +83,7 @@ export async function predictions([value]) {
       ${d.next.prediction ? html`<p class="muted">${BASIS[d.next.prediction.basis]}</p>${predictionTable(d.next.prediction.drivers, { limit: 10 })}` : empty("The prediction appears once qualifying is over.")}</section>`}
     ${d.races.length ? html`<section class="section"><h2>${season} record</h2>
       <p class="muted">"Starting order" is the simplest guess: everyone finishes where they start. It is hard to beat, so it is the fair test.</p>${comparison(d.summary)}</section>
+    ${d.learning && html`<section class="section"><h2>How the model learns</h2><p>Several versions of the model compete, each looking at different things. After every race they are scored on the chances they gave to what really happened. The better ones earn more trust, so mistakes change the next prediction. It last learned from the ${d.learning.through}.</p>${expertTable(d.learning)}</section>`}
     <section class="section"><h2>Race by race</h2><div class="panel scroll"><table><thead><tr><th>Race</th><th>We picked</th><th>Winner</th><th class="wide">Podium drivers found</th></tr></thead>
       <tbody>${[...d.races].reverse().map((r) => html`<tr><td><a href="/race/${r.season}/${r.round}?tab=prediction">${r.name}</a></td><td>${r.pick.last}</td>
       <td>${tag(r.hit, `✓ ${r.winner.last}`, r.winner.last)}</td><td class="wide">${r.podium_hits} of 3</td></tr>`)}</tbody></table></div></section>`
@@ -161,7 +164,8 @@ export async function race([season, round], query) {
   const missing = d.results.some((x) => x.position_text === "W");
   const tabs = [
     ["result", "Result", d.results.length, () => resultTable(d.results)],
-    ["prediction", "Prediction", d.prediction, () => html`<p class="muted">${BASIS[d.prediction.basis]}${missing ? " Drivers who did not start are left out." : ""}</p>${predictionTable(d.prediction.drivers, { results: d.results })}`],
+    ["prediction", "Prediction", d.prediction, () => html`<p class="muted">${BASIS[d.prediction.basis]}${missing ? " Drivers who did not start are left out." : ""}</p>${predictionTable(d.prediction.drivers, { results: d.results })}${missList(d.misses)}`],
+    ["strategies", "Strategies", d.strategies.rows.length, () => raceStrategies(d.strategies.rows, d.strategies.laps)],
     ["qualifying", "Qualifying", d.qualifying.length, () => html`<div class="panel scroll"><table><thead><tr><th>Place</th><th>Driver</th><th class="r">Q1</th><th class="r">Q2</th><th class="r">Q3</th></tr></thead>
       <tbody>${d.qualifying.map((q) => html`<tr class="${mine(q.driver_id)}"><td class="place">${q.position}</td><td>${driver(q.driver)}</td>${[q.q1, q.q2, q.q3].map((t) => html`<td class="r">${t || "–"}</td>`)}</tr>`)}</tbody></table></div>`],
     ["sprint", "Sprint", d.sprint.length, () => resultTable(d.sprint)],
@@ -226,7 +230,13 @@ export async function driverPage([id], query) {
   };
   const stats = [["Championship", s.place ? `P${s.place}` : "–"], ["Points", points(s.points)], ["Wins", s.wins],
     ["Podiums", s.podiums], ["Starts from first", s.poles], ["Races", s.starts]];
-  return html`<section class="panel profile" style="${teamStyle(p.team_id)}">${face(p)}<div class="copy"><h1>${full(p)}</h1><p>${about}</p>${actions}</div></section><div class="stack">
+  const base = `/driver/${encodeURIComponent(id)}`, tab = ["telemetry", "strategy"].includes(query.get("tab")) ? query.get("tab") : "overview";
+  const picker = html`<label class="inline">Season <select data-query="season">${d.seasons.map((x) => html`<option ${x === s ? "selected" : ""}>${x.season}</option>`)}</select></label>`;
+  const top = html`<section class="panel profile" style="${teamStyle(p.team_id)}">${face(p)}<div class="copy"><h1>${full(p)}</h1><p>${about}</p>${actions}</div></section>
+    <div class="tabs" style="margin-bottom:40px">${[["overview", "Overview"], ["telemetry", "Telemetry"], ["strategy", "Strategy"]].map(([key, name]) => html`<a href="${base}?tab=${key}" ${current(key === tab)}>${name}</a>`)}</div>`;
+  if (tab === "telemetry") return html`${top}${await telemetryTab(p, query)}`;
+  if (tab === "strategy") return html`${top}<div style="margin-bottom:32px">${picker}</div>${await strategyTab(p, s.season)}`;
+  return html`${top}<div class="stack">
     <section class="section"><h2>${s.season} season with ${s.teams.join(" and ")}</h2>
       <div class="panel stats">${stats.map(([k, v]) => html`<div><span class="muted small">${k}</span><b>${v}</b></div>`)}</div></section>
     ${s.races.length > 1 && html`<section class="section"><h2>Finishing position by round</h2><div class="panel">${lineChart({
@@ -267,8 +277,8 @@ export const recoveryCode = (code) => html`<div class="narrow">${head("Save your
 
 export const about = () => html`${head("About F1 Insights")}<div class="stack">
   <section class="section"><h2>Where the data comes from</h2><p>Results come from the community-run <a href="https://github.com/jolpica/jolpica-f1">Jolpica F1 API</a>, licensed <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>. After each download we check that every driver's race and sprint points add up to the official championship table.</p></section>
-  <section class="section"><h2>How predictions work</h2><p>The model scores each driver on their grid slot, recent finishes, recent grid slots and their team's recent finishes. It turns those scores into chances of winning and reaching the podium. It does not know about weather, crashes, upgrades or tire strategy, so treat it as fun and not as betting advice.</p></section>
-  <section class="section"><h2>How strategy races work</h2><p>Tire wear, pit stop times and safety car rates are fitted to real laps from <a href="https://openf1.org">OpenF1</a> (CC BY-NC-SA 4.0). Every car is equally fast. The AI Strategist checks every legal combination of tires and pit laps for a normal race, but like you it cannot know about safety cars or unusual wear in advance.</p></section>
+  <section class="section"><h2>How predictions work</h2><p>The model scores each driver on their grid slot, recent finishes, recent grid slots and their team's recent finishes. Before each race, four versions of the model score every driver from their starting place, recent results, qualifying gaps and race pace in practice. After the race, the versions that rated the real podium highest gain trust, so the model keeps adjusting by itself. It also studies big misses. Breakdowns, slow pace and extra pit stops are found in the timing data and shown on each race page, and one version ignores results spoiled by breakdowns and crashes. It cannot foresee weather, crashes or the strategy a team will choose, and plans from our strategy game never affect it. Treat it as fun and not as betting advice.</p></section>
+  <section class="section"><h2>How strategy races work</h2><p>Tire wear, pit stop times and safety car rates are fitted to real laps from <a href="https://openf1.org">OpenF1</a> (CC BY-NC-SA 4.0). The best plan fans have raced at each track joins later races as the Fan Playbook, without anyone's name. If it proves faster than the AI Strategist's own plan over hundreds of simulated races, the AI adopts it. Every car is equally fast. The AI Strategist checks every legal combination of tires and pit laps for a normal race, but like you it cannot know about safety cars or unusual wear in advance.</p></section>
   <section class="section"><h2>Track maps and pictures</h2><p>Track outlines come from the <a href="https://github.com/bacinger/f1-circuits">f1-circuits</a> project (MIT license).</p>${state.status.media.credits && html`<p style="white-space:pre-line">${state.status.media.credits}</p>`}</section>
-  <section class="section"><h2>What we store about you</h2><p>Your email, display name, a hashed password and recovery code, the drivers you follow, your picks and your strategies. Your display name appears on leaderboards and in other fans' strategy races. One cookie keeps you logged in. There are no ads or trackers. Deleting your account removes all of it.</p></section>
+  <section class="section"><h2>What we store about you</h2><p>Your email, display name, a hashed password and recovery code, the drivers you follow, your picks and your strategies. Your display name appears on leaderboards and in other fans' strategy races. We also note the days you visit, and count page views without linking them to anyone. One cookie keeps you logged in. There are no ads or outside trackers. Deleting your account removes all of it.</p></section>
   <section class="section"><h2>Unofficial</h2><p>This app is not associated with Formula 1, the FIA or any team. F1 and related marks belong to their owners.</p></section></div>`;

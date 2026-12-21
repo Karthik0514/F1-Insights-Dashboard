@@ -36,6 +36,20 @@ CREATE TABLE IF NOT EXISTS season_drivers (
 CREATE TABLE IF NOT EXISTS predictions (
     season INTEGER, round INTEGER, fingerprint TEXT NOT NULL,
     payload TEXT NOT NULL, PRIMARY KEY (season, round));
+
+CREATE TABLE IF NOT EXISTS lap_sessions (
+    session_key INTEGER PRIMARY KEY, season INTEGER NOT NULL, round INTEGER NOT NULL,
+    name TEXT NOT NULL, loaded_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS practice (
+    season INTEGER, round INTEGER, session TEXT, driver_id TEXT,
+    best REAL, long_run REAL, laps INTEGER NOT NULL,
+    PRIMARY KEY (season, round, session, driver_id));
+CREATE TABLE IF NOT EXISTS race_laps (
+    season INTEGER, round INTEGER, driver_id TEXT, payload TEXT NOT NULL,
+    PRIMARY KEY (season, round, driver_id));
+CREATE TABLE IF NOT EXISTS telemetry (
+    season INTEGER, round INTEGER, driver_id TEXT, payload TEXT NOT NULL,
+    PRIMARY KEY (season, round, driver_id));
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
 CREATE TABLE IF NOT EXISTS users (
@@ -76,6 +90,17 @@ CREATE TABLE IF NOT EXISTS rewinds (
     p1 TEXT NOT NULL, p2 TEXT NOT NULL, p3 TEXT NOT NULL,
     points INTEGER NOT NULL, model_points INTEGER NOT NULL,
     PRIMARY KEY (user_id, day));
+CREATE TABLE IF NOT EXISTS learned_plans (
+    track TEXT PRIMARY KEY, plan TEXT NOT NULL, gain REAL NOT NULL, beats REAL NOT NULL,
+    proven INTEGER NOT NULL, tried INTEGER NOT NULL, seen TEXT NOT NULL, learned_at INTEGER NOT NULL);
+
+CREATE TABLE IF NOT EXISTS admin_sessions (
+    token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS page_views (
+    day TEXT, page TEXT, views INTEGER NOT NULL, PRIMARY KEY (day, page));
+CREATE TABLE IF NOT EXISTS activity (
+    day TEXT, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY (day, user_id));
 """
 
 

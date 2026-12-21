@@ -170,7 +170,7 @@ export async function strategy([trackId], query) {
   strat.track = data.tracks.find((t) => t.id === (strat.daily ? daily.track : trackId || daily.track));
   if (!strat.track) return html`${head("Strategy race", "That track is not available.")}<a class="btn" href="/strategy">Today's race</a>`;
   strat.plan = strat.daily && daily.plan ? structuredClone(daily.plan) : fresh(strat.track);
-  const t = strat.track;
+  const t = strat.track, book = data.playbook[t.id];
   return html`${head("Strategy race", "Every car is equally fast. Only your tires and pit stops decide.")}
     <div class="stack"><div class="section" style="gap:32px"><div class="tabs"><a href="/strategy" ${current(strat.daily)}>Today's race</a><a href="/strategy?mode=quick" ${current(!strat.daily)}>Quick race</a></div>
     <div class="setup"><aside class="section">${trackMap(t.id, "loop")}
@@ -180,6 +180,7 @@ export async function strategy([trackId], query) {
       <p class="muted small">Safety cars per race here: about ${t.safety_car.toFixed(1)}. A stop behind one costs roughly a third less.</p></aside>
       <div class="section" style="gap:22px" id="bench">${bench()}</div></div></div>
     <div id="replay"></div>${strat.daily && lastRace(daily.last)}
+    ${book && html`<p>Best fan plan here: <strong>${name(book.plan.start)}${book.plan.stops.map((s) => `, lap ${s.lap} ${name(s.tire).toLowerCase()}`)}</strong>. ${book.proven ? "It was faster than the AI Strategist's own plan, so the AI now uses it." : `It beats the AI Strategist in ${Math.round(book.beats * 100)}% of simulated races, and now races as the Fan Playbook.`}</p>`}
     <p class="muted small">Tire wear, pit times and safety car rates come from ${points(data.based_on.laps)} real laps in ${data.based_on.races} dry races since 2023. The races are simulations: cars do not hold each other up, and rain never falls.</p></div>`;
 }
 

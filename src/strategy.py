@@ -126,14 +126,22 @@ def best_plan(track_id, allowed=(1, 2, 3, 4), start=None):
                       for i in range(len(stints) - 1)]}
 
 
-def rivals(track_id):
-    """Computer entries. A rival whose plan matches an earlier one sits out."""
+def rivals(track_id, learned=None):
+    """Computer entries. A rival whose plan matches an earlier one sits out.
+
+    learned: a plan first used by a fan that has proven better than the calculated one.
+    """
     out = []
-    for name, stops, start in RIVALS:
-        plan = best_plan(track_id, stops, start)
+    for i, (name, stops, start) in enumerate(RIVALS):
+        plan = learned if learned and i == 0 else best_plan(track_id, stops, start)
         if all(plan != e["plan"] for e in out):
             out.append({"name": name, "plan": plan, "ai": True})
     return out
+
+
+def times_under(track_id, plan, seeds):
+    """Race time of a plan under each of the given random conditions."""
+    return [run(track_id, plan, draw_conditions(track_id, seed))[-1] for seed in seeds]
 
 
 def race(track_id, entries, conditions):

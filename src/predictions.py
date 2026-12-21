@@ -3,15 +3,49 @@
 import hashlib
 import json
 import logging
+import threading
 from datetime import datetime, timezone
 
 from . import db, sync
-from .ml.race_predictor import MODEL_VERSION, RacePredictor
+from .ml.race_predictor import EXPERTS, MIN_RACES, MODEL_VERSION, RacePredictor
 
 log = logging.getLogger("f1.predictions")
 FIRST_PREDICTED_SEASON = 2024   # leaves the seasons before it for training
 
 _latest = {}                    # {"fingerprint": ..., "model": RacePredictor}
+_refreshing = threading.Lock()
+
+ABOUT = {
+    "form": ("Recent form", "Starting grid and recent finishes of the driver and team"),
+    "clean": ("Form without bad luck", "The same, but breakdowns and crashes do not count"),
+    "practice": ("Practice pace", "Recent form plus race pace in practice"),
+    "qualifying": ("Qualifying speed", "Gaps in seconds instead of places, plus practice pace"),
+}
+
+
+def _seconds(lap):
+    minutes, _, rest = lap.rpartition(":")
+    return 60 * int(minutes or 0) + float(rest)
+
+
+def weekend_pace(season=None, round_=None):
+    """What is known before the start: {(season, round): {driver: {gap, long_run}}}."""
+    where, params = ("WHERE season=? AND round=?", (season, round_)) if season else ("", ())
+    times, out = {}, {}
+    for r in db.rows(f"SELECT season, round, driver_id, q1, q2, q3 FROM qualifying {where}", params):
+        laps = [_seconds(r[q]) for q in ("q1", "q2", "q3") if r[q]]
+        if laps:
+            times.setdefault((r["season"], r["round"]), {})[r["driver_id"]] = min(laps)
+    for race, laps in times.items():
+        fastest = min(laps.values())
+        for driver, t in laps.items():
+            out.setdefault(race, {})[driver] = {"gap": round(100 * (t / fastest - 1), 4)}
+    for r in db.rows(f"""SELECT season, round, driver_id, AVG(long_run) AS pace FROM practice
+                         {where} GROUP BY season, round, driver_id""", params):
+        if r["pace"] is not None:
+            out.setdefault((r["season"], r["round"]), {}).setdefault(
+                r["driver_id"], {})["long_run"] = round(r["pace"], 4)
+    return out
 
 
 def load_races():
@@ -20,14 +54,17 @@ def load_races():
     Entries are sorted by driver id and not by result, so that nothing downstream
     (such as ties between pit-lane starters) can depend on the finishing order.
     """
-    races = {}
-    for r in db.rows("""SELECT season, round, driver_id, constructor_id, grid, position
+    races, pace = {}, weekend_pace()
+    for r in db.rows("""SELECT season, round, driver_id, constructor_id, grid, position,
+                               position_text
                         FROM results WHERE kind='race' AND position_text != 'W'
                         ORDER BY season, round, driver_id"""):
         race = races.setdefault((r["season"], r["round"]), {
             "year": r["season"], "round": r["round"], "entries": []})
         race["entries"].append({"driver": r["driver_id"], "constructor": r["constructor_id"],
-                                "grid": r["grid"] or 0, "position": r["position"]})
+                                "grid": r["grid"] or 0, "position": r["position"],
+                                "finished": r["position_text"].isdigit(),
+                                **pace.get((r["season"], r["round"]), {}).get(r["driver_id"], {})})
     return list(races.values())
 
 
@@ -57,6 +94,14 @@ def next_race(now=None):
 
 def upcoming_entries(race):
     """Entry list for a future race, or None if it is not reliably known yet."""
+    entries, basis = _entries(race)
+    pace = weekend_pace(race["season"], race["round"]).get((race["season"], race["round"]), {})
+    if basis == "form" and any("long_run" in p for p in pace.values()):
+        basis = "practice"
+    return entries and [{**e, **pace.get(e["driver"], {})} for e in entries], basis
+
+
+def _entries(race):
     quali = db.rows("""SELECT driver_id AS driver, constructor_id AS constructor,
                        position AS grid FROM qualifying WHERE season=? AND round=?
                        ORDER BY position""", (race["season"], race["round"]))
@@ -70,6 +115,11 @@ def upcoming_entries(race):
 
 def refresh():
     """Recompute stored predictions if the data or the model changed."""
+    with _refreshing:
+        _refresh()
+
+
+def _refresh():
     races = load_races()
     upcoming = next_race()
     entries, basis = upcoming_entries(upcoming) if upcoming else (None, None)
@@ -80,18 +130,11 @@ def refresh():
         return
     stored = db.row("SELECT COUNT(*) AS n FROM predictions WHERE fingerprint=?", (fingerprint,))
     model = RacePredictor()
-    if not stored["n"]:
-        out = []
-        for i, race in enumerate(races):
-            if race["year"] < FIRST_PREDICTED_SEASON or i < 10:
-                continue
-            model.train(races[:i])
-            known = [{k: e[k] for k in ("driver", "constructor", "grid")} for e in race["entries"]]
-            out.append((race["year"], race["round"], "grid",
-                        model.predict(known, (race["year"], race["round"]))))
-    if len(races) < 10:
+    if len(races) < MIN_RACES:
         return
-    model.train(races)
+    first = max(MIN_RACES, sum(r["year"] < FIRST_PREDICTED_SEASON for r in races))
+    out = [(race["year"], race["round"], "grid", prediction) for race, prediction in
+           model.walk(races, first if not stored["n"] else len(races))]
     if not stored["n"]:
         if entries:
             key = (upcoming["season"], upcoming["round"])
@@ -146,6 +189,20 @@ def record(season=None):
                    for k in ("winner", "podium", "error")}
              for who in ("model", "grid")} if races else None
     return {"races": races, "summary": total}
+
+
+def health():
+    """What the model has learned from, and how much it trusts each expert now."""
+    model, summary = _latest.get("model"), record()["summary"]
+    if not model or not summary:
+        return None
+    season, round_ = model.trained_through
+    race = db.row("SELECT name FROM races WHERE season=? AND round=?", (season, round_))
+    trust = model.trust()
+    return {"through": f"{race['name']} {season}" if race else f"{season} round {round_}",
+            "races": len(load_races()), "summary": summary,
+            "experts": sorted(({"name": ABOUT[e][0], "about": ABOUT[e][1], "weight": trust[e]}
+                               for e in EXPERTS), key=lambda e: -e["weight"])}
 
 
 def _score(order, place):

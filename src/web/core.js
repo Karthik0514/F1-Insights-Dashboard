@@ -139,8 +139,8 @@ export const resultTable = (rows) => html`<div class="panel scroll"><table><thea
 const chartWidth = () => innerWidth <= 560 ? 360 : 760;
 
 // series: [{name, short, color, values}]; a null value leaves a gap.
-export function lineChart({ series, labels, titles, min, max, invert, format, label, ticks, dots = true, still = false }) {
-  const W = chartWidth(), H = W < 500 ? 230 : 280, L = 44, R = series.length > 1 ? 64 : 16, T = 12, B = 28;
+export function lineChart({ series, labels, titles, min, max, invert, format, label, ticks, dots = true, still = false, half = false }) {
+  const W = half ? Math.min(460, chartWidth()) : chartWidth(), H = W < 500 ? 230 : 280, L = 44, R = series.length > 1 ? 64 : 16, T = 12, B = 28;
   const x = (i) => L + (labels.length < 2 ? 0 : i * (W - L - R) / (labels.length - 1));
   const y = (v) => { const t = (v - min) / (max - min || 1); return T + (invert ? t : 1 - t) * (H - T - B); };
   const step = Math.ceil(labels.length / (W < 500 ? 6 : 12));

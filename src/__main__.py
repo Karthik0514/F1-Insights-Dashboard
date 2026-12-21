@@ -1,10 +1,10 @@
-"""Command line: python -m src [serve|sync|check]"""
+"""Command line: python -m src [serve|sync|check|admin]"""
 
 import json
 import logging
 import sys
 
-from . import config, db, sync
+from . import admin, config, db, sync
 
 
 def main():
@@ -26,6 +26,11 @@ def main():
             for p in problems:
                 print("   -", p)
         sys.exit(1 if bad else 0)
+    elif command == "admin":
+        print("Your private admin page:\n")
+        print(f"    http://{config.HOST}:{config.PORT}/{admin.create()}\n")
+        print("Open it within 24 hours and choose a password. Keep the address secret.")
+        print("Running this command again makes a new address and switches this one off.")
     else:
         sys.exit(__doc__)
 

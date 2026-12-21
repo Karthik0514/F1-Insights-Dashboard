@@ -12,8 +12,29 @@ People can sign up, follow drivers and pick a favorite, whose team color then th
 - **Rewind:** a mystery race from the past, new every day. Guess the podium from the grid
   and try to beat the prediction model.
 - **Grid simulator:** rearrange the starting grid and see how the chances change.
+- **Fan Playbook:** the best plan fans have raced at each track joins later races. If it
+  proves faster than the AI Strategist's plan in simulated races, the AI adopts it.
 - **Leaderboards** for strategy races and Rewind (monthly) and race picks. Days change at
   midnight UTC.
+
+## Driver telemetry and strategy
+
+Every driver page has a **Telemetry** tab (best qualifying laps of the newest season next
+to any rival, plus season trends) and a **Strategy** tab (tires, pit laps and pace in every
+race since 2023). Fans with a favorite get a **My driver** link in the menu. Race pages show
+what every team did, and why the biggest prediction misses happened.
+
+This data is downloaded from OpenF1 in the background, newest races first. The first time
+takes about an hour because OpenF1 allows 30 requests a minute.
+
+## Your private admin page
+
+    .venv\Scripts\python -m src admin
+
+This prints a long, secret address. Open it within 24 hours and choose a password. It shows
+sign-ups, active fans, page views, fan favorites, leaderboards, the state of the model and
+any errors. Lost the address or password? Run the command again: it makes a new address and
+switches the old one off. Only hashes of the address and password are stored.
 
 ## Add photos and videos
 
@@ -35,6 +56,7 @@ twice a day, and every 15 minutes while a qualifying or race result is due.
 | `python -m src` | Run the app |
 | `python -m src sync` | Download everything again now |
 | `python -m src check` | List any differences between results and official standings |
+| `python -m src admin` | Create the private admin address |
 | `python -m pytest` | Run the tests (install `requirements-dev.txt` first) |
 
 ## Where things are
@@ -47,6 +69,9 @@ twice a day, and every 15 minutes while a qualifying or race result is due.
 | `src/strategy_tracks.json` | Tire wear, pit and safety car numbers per track |
 | `tools/calibrate_strategy.py` | Rebuilds those numbers from OpenF1 lap data |
 | `src/games.py` | Daily races, Rewind and leaderboards |
+| `src/openf1.py` | Downloads practice, lap and telemetry data from OpenF1 |
+| `src/insights.py` | Strategy trends, telemetry comparisons and reasons for misses |
+| `src/admin.py` | The private admin page |
 | `src/media.py` | Finds the photos and videos in `media/` |
 | `src/sync.py` | Downloads and checks data from the Jolpica F1 API |
 | `src/auth.py` | Accounts, sessions and password recovery |
@@ -61,11 +86,17 @@ Tested on the 71 races from 2024 to 2026, each predicted only from earlier races
 | | Model | Everyone finishes where they start |
 |---|---|---|
 | Winner picked | 57.7% | 59.2% |
-| Podium drivers found | 67.6% | 67.1% |
-| Average miss per driver | 3.09 places | 3.18 places |
+| Podium drivers found | 67.1% | 67.1% |
+| Average miss per driver | 3.03 places | 3.18 places |
 
-The model design was chosen by comparing options on these same races, so expect
-slightly weaker results on new ones.
+Four versions of the model compete, using recent form, form without breakdowns, practice
+pace and qualifying gaps. After each race, those that rated the real podium highest gain
+trust. Another model orders everyone below the top three.
+
+This design was chosen on 2024 and 2025 only and then tested once on 2026. On those unseen
+23 races it matched the previous model's average miss (3.13 against 3.14 places) and winner
+picks (65.2%), and its chances were slightly more accurate. Formula 1 has a lot of luck, so do not
+expect any model to beat the starting grid by much.
 
 ## How real are the strategy races?
 
@@ -84,7 +115,7 @@ not hold each other up and it never rains.
    money or run ads, get permission first: admin@jolpi.ca. The app is free for F1 fans.
 5. "F1" is a trademark. Get advice on the name before a public launch.
 
-Other settings: `F1_HOST`, `F1_PORT`, `F1_DB_PATH`, `F1_MEDIA_PATH`, `F1_FIRST_SEASON`.
+Other settings: `F1_HOST`, `F1_PORT`, `F1_DB_PATH`, `F1_MEDIA_PATH`, `F1_LAP_DATA`, `F1_FIRST_SEASON`.
 
 ## Earlier version
 

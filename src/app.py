@@ -3,6 +3,7 @@
 import json
 import logging
 import mimetypes
+import re
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -15,7 +16,8 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import auth, config, db, games, media, predictions, strategy, sync
+from . import (admin, auth, config, db, games, insights, media, openf1, predictions, strategy,
+               sync)
 from .auth import UserError
 
 log = logging.getLogger("f1.app")
@@ -35,15 +37,44 @@ def _background():
             predictions.refresh()
         except Exception:
             log.exception("Predictions could not be refreshed")
+        try:
+            games.learn_plans()
+        except Exception:
+            log.exception("Could not learn from fan strategies")
         _stop.wait(wait)
+
+
+def _laps():
+    """Load practice, lap and telemetry data. The first time takes about an hour."""
+    while not _stop.is_set():
+        wait = 1800
+        try:
+            if openf1.update(_stop.is_set):
+                predictions.refresh()
+        except Exception as exc:
+            log.warning("Lap data could not be updated: %s", exc)
+        if not db.get_meta("last_sync"):
+            wait = 60                       # results come first on a new install
+        _stop.wait(wait)
+
+
+class HideAddress(logging.Filter):
+    """Keep the private admin address out of the access log."""
+
+    def filter(self, record):
+        if isinstance(record.args, tuple) and len(record.args) == 5:
+            path = re.sub(r"^(/api/admin/|/)[\w-]{43}(?=[/?]|$)", r"\1[hidden]", str(record.args[2]))
+            record.args = (*record.args[:2], path, *record.args[3:])
+        return True
 
 
 @asynccontextmanager
 async def lifespan(_app):
     db.init()
     _stop.clear()
-    worker = threading.Thread(target=_background, daemon=True)
-    worker.start()
+    logging.getLogger("uvicorn.access").addFilter(HideAddress())
+    for work in (_background, _laps) if config.LAP_DATA else (_background,):
+        threading.Thread(target=work, daemon=True).start()
     yield
     _stop.set()
 
@@ -118,7 +149,8 @@ async def bad_input(_request, _exc):
 
 
 @app.exception_handler(Exception)
-async def crash(_request, _exc):
+async def crash(request, exc):
+    admin.record_error(request, exc)
     return JSONResponse({"error": "Something went wrong on our side. Try again."}, 500)
 
 
@@ -265,7 +297,9 @@ def home(user=Depends(current_user)):
 
 
 @app.get("/api/status")
-def status():
+def status(page: str = "", user=Depends(current_user)):
+    if page:
+        admin.count_visit(page, user)
     problems = sum(len(json.loads(r["value"])) for r in db.rows(
         "SELECT value FROM meta WHERE key LIKE 'problems:%'"))
     updated = db.get_meta("last_sync")
@@ -289,16 +323,40 @@ def races(season: int):
         for r in db.rows("SELECT * FROM races WHERE season=? ORDER BY round", (season,))]}
 
 
+def _strategies(season, round_, names, teams):
+    """The tires and stops every team really used."""
+    data = insights.race(season, round_)
+    if not data:
+        return {"laps": 0, "rows": []}
+    return {"laps": data["laps"], "rows": [
+        {"driver": _driver_view(r["driver_id"], names, teams, r["constructor_id"]),
+         "place": r["position"] if r["position_text"].isdigit() else "DNF",
+         "stints": data["cars"][r["driver_id"]]["stints"],
+         "stops": data["cars"][r["driver_id"]]["stops"]}
+        for r in db.rows("""SELECT * FROM results WHERE season=? AND round=? AND kind='race'
+                            ORDER BY position""", (season, round_))
+        if r["driver_id"] in data["cars"]]}
+
+
 @app.get("/api/races/{season}/{round_}")
 def race_detail(season: int, round_: int):
     race = _race(season, round_)
     names, teams = _driver_names(), _team_names()
+    found, misses = predictions.get(season, round_), []
+    entries = db.rows("""SELECT * FROM results WHERE season=? AND round=? AND kind='race'
+                         AND position_text != 'W'""", (season, round_))
+    if found and entries:
+        team = {e["driver_id"]: e["constructor_id"] for e in entries}
+        misses = [{**m, "driver": _driver_view(m["driver"], names, teams, team[m["driver"]])}
+                  for m in insights.review(season, round_,
+                                           [d["driver"] for d in found["drivers"]], entries)]
     quali = [{**r, "driver": _driver_view(r["driver_id"], names, teams, r["constructor_id"])}
              for r in db.rows("SELECT * FROM qualifying WHERE season=? AND round=? "
                               "ORDER BY position", (season, round_))]
     return {"race": race, "results": _results(season, round_, "race"),
             "sprint": _results(season, round_, "sprint"), "qualifying": quali,
-            "prediction": _prediction(season, round_)}
+            "prediction": _prediction(season, round_), "misses": misses,
+            "strategies": _strategies(season, round_, names, teams)}
 
 
 @app.get("/api/standings/{season}")
@@ -363,6 +421,28 @@ def driver(driver_id: str):
             "since": config.FIRST_SEASON}
 
 
+@app.get("/api/driver/{driver_id}/strategy/{season}")
+def driver_strategy(driver_id: str, season: int):
+    _require_driver(driver_id)
+    return {"season": season, "first_season": openf1.FIRST_SEASON,
+            **insights.strategy(driver_id, season)}
+
+
+@app.get("/api/driver/{driver_id}/telemetry")
+def driver_telemetry(driver_id: str, round: int | None = None, vs: str | None = None):
+    _require_driver(driver_id)
+    found = insights.telemetry(driver_id, round, vs)
+    if not found:
+        return {"lap": None}
+    names, teams = _driver_names(), _team_names()
+    current = _driver_teams(found["season"])
+
+    def view(i):
+        return i and _driver_view(i, names, teams, current.get(i))
+    return {**found, "against": view(found["against"]), "fastest": view(found["fastest"]),
+            "drivers": [view(i) for i in found["drivers"]]}
+
+
 @app.get("/api/predictions/{season}")
 def prediction_record(season: int):
     _known_season(season)
@@ -373,6 +453,7 @@ def prediction_record(season: int):
         r["winner"] = _driver_view(r["winner"], names, teams)
     upcoming = predictions.next_race()
     return {"season": season, **found, "overall": predictions.record()["summary"],
+            "learning": predictions.health(),
             "next": {"race": _race_view(upcoming),
                      "prediction": _prediction(upcoming["season"], upcoming["round"])}
             if upcoming else None}
@@ -640,6 +721,9 @@ def strategy_home(user=Depends(current_user)):
               for k, t in strategy.TRACKS.items() if k in names]
     return {"tracks": sorted(tracks, key=lambda t: t["name"]),
             "max_stops": strategy.MAX_STOPS, "cliff": strategy.CLIFF,
+            "playbook": {r["track"]: {"plan": json.loads(r["plan"]), "beats": r["beats"],
+                                      "tried": r["tried"], "proven": bool(r["proven"])}
+                         for r in db.rows("SELECT * FROM learned_plans")},
             "based_on": {"laps": strategy.DATA["laps"], "races": strategy.DATA["races"]},
             "daily": games.daily(user)}
 
@@ -707,6 +791,59 @@ def leaderboards():
             "rewind": games.rewind_board()}
 
 
+# ----------------------------------------------------------------------- admin
+
+def private(secret: str):
+    admin.require_address(secret)
+
+
+def owner(secret: str, request: Request):
+    admin.require_address(secret)
+    if not admin.signed_in(request.cookies.get(admin.COOKIE)):
+        raise UserError("Log in to do that.", 401)
+
+
+def _admin_session(secret, token):
+    response = JSONResponse({"ok": True})
+    # The cookie is only ever sent to this private address.
+    response.set_cookie(admin.COOKIE, token, max_age=admin.SESSION_HOURS * 3600,
+                        path=f"/api/admin/{secret}", httponly=True, samesite="strict",
+                        secure=config.SECURE_COOKIES)
+    return response
+
+
+@app.get("/api/admin/{secret}/state", dependencies=[Depends(private)])
+def admin_state(request: Request):
+    return {"setup": admin.needs_setup(),
+            "signed_in": admin.signed_in(request.cookies.get(admin.COOKIE))}
+
+
+@app.post("/api/admin/{secret}/setup", dependencies=[Depends(private)])
+def admin_setup(secret: str, body: Confirm):
+    return _admin_session(secret, admin.set_password(body.password))
+
+
+@app.post("/api/admin/{secret}/login", dependencies=[Depends(private)])
+def admin_login(secret: str, body: Confirm, request: Request):
+    return _admin_session(secret, admin.log_in(body.password, _ip(request)))
+
+
+@app.post("/api/admin/{secret}/password", dependencies=[Depends(owner)])
+def admin_password(secret: str, body: PasswordChange, request: Request):
+    return _admin_session(secret, admin.change_password(body.current, body.password, _ip(request)))
+
+
+@app.post("/api/admin/{secret}/logout", dependencies=[Depends(owner)])
+def admin_logout(request: Request):
+    admin.log_out(request.cookies.get(admin.COOKIE))
+    return {"ok": True}
+
+
+@app.get("/api/admin/{secret}/dashboard", dependencies=[Depends(owner)])
+def admin_dashboard():
+    return admin.dashboard()
+
+
 # ------------------------------------------------------------------- front end
 
 @app.get("/api/{path:path}")
@@ -730,4 +867,6 @@ app.mount("/static", StaticFiles(directory=config.WEB_DIR), name="static")
 def page(path: str):
     if "." in path.rsplit("/", 1)[-1]:
         return Response(status_code=404)
+    if admin.is_address(path):
+        return FileResponse(config.WEB_DIR / "admin.html", headers={"X-Robots-Tag": "noindex"})
     return FileResponse(config.WEB_DIR / "index.html")

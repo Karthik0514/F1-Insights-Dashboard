@@ -49,6 +49,7 @@ def season(year, done, total, first_date):
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "test.db")
     monkeypatch.setattr(web, "_background", lambda: None)
+    monkeypatch.setattr(web, "_laps", lambda: None)
     monkeypatch.setattr(auth, "attempts", auth.Throttle(10, 900))
     monkeypatch.setattr(auth, "account_attempts", auth.Throttle(100, 900))
     monkeypatch.setattr(auth, "signups", auth.Throttle(20, 900))

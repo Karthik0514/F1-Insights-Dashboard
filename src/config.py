@@ -11,6 +11,9 @@ DB_PATH = Path(os.environ.get("F1_DB_PATH", ROOT / "data" / "app.db"))
 API_BASE = os.environ.get("F1_API_BASE", "https://api.jolpi.ca/ergast/f1")
 FIRST_SEASON = int(os.environ.get("F1_FIRST_SEASON", "2021"))
 
+# Set to 0 to skip practice, lap and telemetry data from OpenF1.
+LAP_DATA = os.environ.get("F1_LAP_DATA", "1") == "1"
+
 HOST = os.environ.get("F1_HOST", "127.0.0.1")
 PORT = int(os.environ.get("F1_PORT", "8000"))
 

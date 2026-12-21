@@ -6,6 +6,7 @@ import json
 import random
 import secrets
 import sqlite3
+import statistics
 import time
 from datetime import date, datetime, timedelta, timezone
 
@@ -73,9 +74,57 @@ def quick_race(track, plan, user):
                         (user["id"], track, json.dumps(plan), int(time.time())))
     entries = [{"name": user["name"] if user else "You", "plan": plan, "you": True}]
     entries += [{"name": f["name"], "plan": json.loads(f["plan"])} for f in fans]
-    entries += strategy.rivals(track)
+    entries += rivals(track)
     conditions = strategy.draw_conditions(track, secrets.token_hex(16))
     return _race_view(track, strategy.race(track, entries, conditions), conditions)
+
+
+def rivals(track):
+    """The computer's entries, including the best plan learned from fans so far."""
+    learned = db.row("SELECT plan, proven FROM learned_plans WHERE track=?", (track,))
+    if not learned:
+        return strategy.rivals(track)
+    plan = json.loads(learned["plan"])
+    out = strategy.rivals(track, plan if learned["proven"] else None)
+    if all(plan != r["plan"] for r in out):
+        out.append({"name": "Fan Playbook", "plan": plan, "ai": True})
+    return out
+
+
+def learn_plans():
+    """Learn from the plans fans have raced: find the best one for every track.
+
+    Plans are judged in simulated races with random safety cars and tire wear, not by
+    results against others, so luck or a flood of bad plans cannot teach anything wrong.
+    The best fan plan then races as the Fan Playbook. If it is faster on average than
+    the AI Strategist's own plan, by more than chance, the AI Strategist adopts it.
+    """
+    plans = {}
+    for r in db.rows("""SELECT track, plan FROM strategy_plans UNION
+                        SELECT track, plan FROM daily_entries WHERE day < ?""", (today(),)):
+        if r["track"] in strategy.TRACKS:
+            plans.setdefault(r["track"], set()).add(r["plan"])
+    for track, found in plans.items():
+        seen = hashlib.sha256("".join(sorted(found)).encode()).hexdigest()
+        old = db.row("SELECT * FROM learned_plans WHERE track=?", (track,))
+        if old and old["seen"] == seen:
+            continue
+        candidates = sorted(found)
+        random.shuffle(candidates)
+        candidates = candidates[:200] + ([old["plan"]] if old else [])
+        trials = [f"learn:{track}:{i}" for i in range(400)]
+        # A hundred races pick the plan. Fresh ones measure it, so a lucky pick is exposed.
+        best = min(candidates, key=lambda p: sum(
+            strategy.times_under(track, json.loads(p), trials[:100])))
+        own = strategy.times_under(track, strategy.best_plan(track), trials[100:])
+        saved = [a - b for a, b in zip(own, strategy.times_under(
+            track, json.loads(best), trials[100:]))]
+        gain, spread = statistics.mean(saved), statistics.stdev(saved)
+        with db.connect() as con:
+            con.execute("INSERT OR REPLACE INTO learned_plans VALUES (?,?,?,?,?,?,?,?)", (
+                track, best, round(gain, 2), sum(s > 0 for s in saved) / len(saved),
+                gain > 0.02 and gain > 3 * spread / len(saved) ** 0.5,
+                len(found), seen, int(time.time())))
 
 
 def _race_view(track, finishers, conditions):
@@ -99,7 +148,7 @@ def settle():
         conditions = strategy.draw_conditions(d["track"], _seed("strategy", d["day"]))
         entries = [{"user_id": e["user_id"], "plan": json.loads(e["plan"])} for e in db.rows(
             "SELECT * FROM daily_entries WHERE day=? AND track=?", (d["day"], d["track"]))]
-        finishers = strategy.race(d["track"], entries + strategy.rivals(d["track"]), conditions)
+        finishers = strategy.race(d["track"], entries + rivals(d["track"]), conditions)
         try:
             with db.connect() as con:
                 con.execute("INSERT INTO daily_races VALUES (?,?,?)",
