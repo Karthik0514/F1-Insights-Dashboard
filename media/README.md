@@ -5,10 +5,11 @@ Until a file exists, the app shows the driver's number or the track map instead.
 
 | Put it here | Name it | Shown on | Best shape |
 |---|---|---|---|
-| `drivers/` | The driver, e.g. `norris.jpg`, `lewis-hamilton.png` or `max_verstappen.webp` | Driver cards, driver pages, podiums, home page | Portrait, face near the top, about 800 x 1000 |
+| `drivers/` | The driver, e.g. `norris.jpg`, `lewis-hamilton.png` or `max_verstappen.webp` | Driver cards, driver pages, podiums, tables, replays, home page | Portrait, face near the top, about 800 x 1000 |
 | `circuits/` | The track id from the list below, e.g. `monza.jpg` | Race cards | Landscape, about 1000 x 700 |
 | `scenes/` | `hero.mp4`, `hero.webm` or `hero.jpg` | Behind the home page headline | Landscape, about 1920 x 1080 |
 
+- Drivers from every season since 2021 count. A small spelling mistake in a name is forgiven.
 - Pictures: jpg, png, webp or avif. Keep them under about 300 KB each.
 - Videos: mp4 (H.264) or webm, without sound, 5 to 15 seconds, under about 5 MB.
   They loop, and visitors can pause them.

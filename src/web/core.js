@@ -51,7 +51,7 @@ export const TEAM = {
 };
 export const teamStyle = (id) => `--team:${TEAM[id] || "var(--muted)"}`;
 export const full = (d) => `${d.first} ${d.last}`.trim();
-export const pct = (p) => p < 0.005 ? "<1%" : p > 0.995 ? ">99%" : `${Math.round(p * 100)}%`;
+export const pct = (p) => p < 0.005 ? "<1%" : p >= 0.995 ? ">99%" : `${Math.round(p * 100)}%`;
 const share = (p) => `${Math.round(p * 100)}%`;
 export const points = (n) => Number(n).toLocaleString();
 export const plural = (n, word) => `${points(n)} ${word}${n === 1 ? "" : "s"}`;
@@ -83,6 +83,11 @@ export const face = (d, digits = true) => {
   return photo ? html`<img class="face" src="${photo}" alt="" loading="lazy" draggable="false">`
     : digits && d.number ? html`<span class="digits" aria-hidden="true">${d.number}</span>` : "";
 };
+// The same photo as a small round portrait, for lists and for the cars in a replay.
+export const avatar = (d) => {
+  const photo = state.status.media.drivers[d.id];
+  return html`<span class="avatar" aria-hidden="true">${photo ? html`<img src="${photo}" alt="" loading="lazy" draggable="false">` : d.number || d.code || ""}</span>`;
+};
 export const media = (src, cls = "") => /\.(mp4|webm)$/i.test(src)
   ? html`<video class="${cls}" src="${src}" autoplay muted loop playsinline></video>`
   : html`<img class="${cls}" src="${src}" alt="">`;
@@ -92,7 +97,7 @@ export const trackMap = (id, kind = "", extra = "") => {
   const t = state.tracks[id];
   return t ? html`<svg class="map ${kind}" viewBox="-5 -5 ${t.w + 10} ${t.h + 10}" aria-hidden="true"><path class="road" d="${t.d}"/>${kind !== "" && html`<path class="lap" d="${t.d}" pathLength="1"/>`}${extra}</svg>` : "";
 };
-export const driver = (d, sub = true) => html`<div class="driver" style="${teamStyle(d.team_id)}"><span>
+export const driver = (d, sub = true) => html`<div class="driver" style="${teamStyle(d.team_id)}">${avatar(d)}<span>
   <a href="/driver/${d.id}"><span class="first">${d.first} </span>${d.last}</a>${sub && d.team ? html`<small>${d.team}</small>` : ""}</span></div>`;
 const team = (t) => html`<div class="driver" style="${teamStyle(t.team_id)}"><span><strong>${t.team}</strong></span></div>`;
 const bar = (p) => html`<div class="chance"><span><i style="width:${Math.max(p * 100, 0.5).toFixed(1)}%"></i></span><span>${pct(p)}</span></div>`;

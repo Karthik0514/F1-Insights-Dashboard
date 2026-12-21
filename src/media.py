@@ -2,6 +2,7 @@
 
 import re
 import unicodedata
+from difflib import get_close_matches
 
 from . import config, db
 
@@ -39,6 +40,14 @@ def manifest():
             match = next((found[n] for n in names if n in found), None)
             if match:
                 drivers[p["driver_id"]] = f"/media/drivers/{match}"
+        # A small spelling mistake in a file name should not lose the picture.
+        spare = {k: v for k, v in found.items() if f"/media/drivers/{v}" not in drivers.values()}
+        waiting = {_simple(p["family_name"]): p["driver_id"] for p in people
+                   if p["driver_id"] not in drivers and surnames.count(_simple(p["family_name"])) == 1}
+        for name, file in spare.items():
+            close = get_close_matches(name, waiting, 1, 0.85)
+            if close:
+                drivers[waiting.pop(close[0])] = f"/media/drivers/{file}"
     circuits = {k: f"/media/circuits/{v}" for k, v in _files("circuits", IMAGES | VIDEOS).items()}
     scenes = {k: f"/media/scenes/{v}" for k, v in _files("scenes", IMAGES | VIDEOS).items()}
     credits = config.MEDIA_DIR / "credits.txt"

@@ -8,9 +8,13 @@ People can sign up, follow drivers and pick a favorite, whose team color then th
 - **Spoiler shield:** hides the newest result on every page, standings included, until you have
   watched the replay. The server leaves the data out, so nothing is merely covered up. The one
   exception is the replay you open yourself.
-- **Race replay:** any race since 2023, lap by lap, with places, gaps, tires, safety cars and a
+- **Race replay:** any race since 2023 at four speeds. Meet the starting grid, follow one driver,
+  zoom in on their car, and watch it lap by lap with places, gaps, tires, safety cars and a
   written commentary. An action rating says how eventful it was, but not who won.
-- **What if?** Change a driver's real tires and pit stops and see the likely finishing range.
+- **What if?** Change a driver's real tires and pit stops and see the likely finishing range, and
+  the chance of beating each other driver.
+- **Head to head:** where one driver won or lost time to another, which calls look wrong with
+  hindsight, and whether a better strategy survives the rival's best answer.
 - **Time machine:** the site as it was on any race morning since 2023. Go through a season race by race.
 - **Pit stops** (on the Standings page): which teams really stop fastest.
 
@@ -121,7 +125,12 @@ not hold each other up and it never rains.
 Your change is priced with the tire and pit stop figures above, then scaled to 68% (plus or minus 8),
 the share seen in real gaps between teammates since 2023, after allowing for pace and grid slot. In 96 pairs
 with very different strategies, the better one on paper really gained time in 71%. Rivals keep
-their real race: traffic and reactions are not simulated. Wet and red-flagged races are left out.
+their real race: traffic and reactions are not simulated. Wet and red-flagged races are left out, and so are drivers
+whose tire record does not match their visits to the pit lane (about one in ten).
+
+In a head to head, pit lane times are measured, the strategy part is the estimate above, and
+"everything else" is what remains of the real gap. The lessons are the best single changes,
+found with hindsight.
 
 ## Before putting it online
 

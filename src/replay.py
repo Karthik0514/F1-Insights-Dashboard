@@ -240,10 +240,11 @@ def _stop_cost(track, lap, slow):
     return strategy.TRACKS[track]["pit"] * (strategy.DATA["safety_car_stop"] if cheap else 1)
 
 
-def _paper_cost(track, stints, slow):
-    """Seconds a strategy costs on paper: tires plus pit stops."""
-    total = sum(_stop_cost(track, s["from"] - 1, slow) for s in stints[1:])
-    for s in stints:
+def _paper_laps(track, stints, slow):
+    """Seconds a strategy has cost on paper after each lap: tires plus pit stops."""
+    total, out = 0.0, []
+    for i, s in enumerate(stints):
+        total += _stop_cost(track, s["from"] - 1, slow) if i else 0
         tire, age = strategy.TRACKS[track]["tires"][s["tire"]], s["age"]
         for n in range(s["from"], s["to"] + 1):
             if n in slow:
@@ -251,7 +252,12 @@ def _paper_cost(track, stints, slow):
             else:
                 total += tire["offset"] + tire["wear"] * age
                 age += 1
-    return total
+            out.append(total)
+    return out
+
+
+def _paper_cost(track, stints, slow):
+    return _paper_laps(track, stints, slow)[-1]
 
 
 def _longest(track, data):
@@ -288,7 +294,16 @@ def _gaps(data):
 
 
 def _playable(car, laps):
-    s = car["stints"]
+    """Whether the tire record is complete and agrees with the visits to the pit lane."""
+    s, visits = car["stints"], sorted(p["lap"] for p in car["pits"] if p["lap"] > 1)
+    changes = [x["to"] for x in s[:-1]]
+    # The first races of 2023 have no record of the visits at all.
+    if visits and not (len(visits) == len(changes)
+                       and all(abs(a - b) <= 1 for a, b in zip(visits, changes))):
+        return False
+    # Several one-lap stints: the field was led through the pit lane behind a safety car.
+    if sum(x["to"] == x["from"] for x in s) > 1:
+        return False
     return (len(s) > 1 and all(x["tire"] in strategy.TIRES for x in s) and s[0]["from"] == 1
             and s[-1]["to"] >= laps - 3
             and all(b["from"] == a["to"] + 1 for a, b in zip(s, s[1:])))
@@ -316,47 +331,198 @@ def _plan(stints):
             "stops": [{"lap": a["to"], "tire": b["tire"]} for a, b in zip(stints, stints[1:])]}
 
 
-def _stints(plan, laps):
+def _stints(plan, laps, real=()):
+    """Stints of a plan. Tires that match the real strategy are the same, maybe used, sets."""
     ends = [0, *(s["lap"] for s in plan["stops"]), laps]
     tires = [plan["start"], *(s["tire"] for s in plan["stops"])]
-    return [{"tire": t, "from": a + 1, "to": b, "age": 0} for t, a, b in zip(tires, ends, ends[1:])]
+    ages = [s["age"] if s["tire"] == t else 0 for s, t in zip(real, tires)]
+    ages += [0] * (len(tires) - len(ages))
+    return [{"tire": t, "from": a + 1, "to": b, "age": age}
+            for t, a, b, age in zip(tires, ends, ends[1:], ages)]
 
 
-def what_if(season, round_, track, driver, plan):
-    """Where a driver would probably have finished with other pit stops."""
+def _open(season, round_, track, driver):
+    """The race and one driver's real strategy, run to the full distance so plans compare."""
     data = _load(season, round_)
     problem = _problem(data, track)
     if problem:
         raise ValueError(problem)
-    gaps, laps = _gaps(data), data["laps"]
-    if driver not in gaps or not _playable(data["cars"][driver], laps):
+    if driver not in _gaps(data) or not _playable(data["cars"][driver], data["laps"]):
         raise ValueError("Choose a driver who finished this race.")
+    return data, _real(data, driver)
+
+
+def _real(data, driver):
+    stints = data["cars"][driver]["stints"]
+    return [*stints[:-1], {**stints[-1], "to": data["laps"]}]
+
+
+def _checked(plan, real, laps, longest):
+    """Stints of a plan that the rules and the tires allow."""
     numbers = [s["lap"] for s in plan["stops"]]
     if any(t not in strategy.TIRES for t in (plan["start"], *(s["tire"] for s in plan["stops"]))):
         raise ValueError("Choose soft, medium or hard tires.")
     if not 1 <= len(numbers) <= 5 or numbers != sorted(set(numbers)) or not (
             1 <= numbers[0] and numbers[-1] < laps):
         raise ValueError(f"Plan 1 to 5 pit stops on different laps from 1 to {laps - 1}.")
-    # The real strategy, run to the full distance so that both plans compare.
-    real = data["cars"][driver]["stints"]
-    real = [*real[:-1], {**real[-1], "to": laps}]
-    stints, longest, slow = _stints(plan, laps), _longest(track, data), _slow_laps(data)
-    unchanged = plan == _plan(real)
-    if not unchanged:
-        if len({s["tire"] for s in stints}) < 2:
-            raise ValueError("The rules require at least two different tires in a dry race.")
-        for s in stints:
-            if s["to"] - s["from"] + 1 > longest[s["tire"]]:
-                raise ValueError(f"Nobody runs {s['tire'].lower()}s that long here. "
-                                 f"Keep them to {longest[s['tire']]} laps.")
+    if plan == _plan(real):
+        return real
+    stints = _stints(plan, laps, real)
+    if len({s["tire"] for s in stints}) < 2:
+        raise ValueError("The rules require at least two different tires in a dry race.")
+    for s in stints:
+        if s["to"] - s["from"] + 1 > longest[s["tire"]]:
+            raise ValueError(f"Nobody runs {s['tire'].lower()}s that long here. "
+                             f"Keep them to {longest[s['tire']]} laps.")
+    return stints
+
+
+def _best(track, data, real, slow, longest):
+    """The best plan for this driver, and what it saves on paper."""
+    best = _best_call(track, slow, data["laps"], tuple(sorted(longest.items())))
+    options = [best, *(m["plan"] for m in _mistakes(track, real, slow, data["laps"], longest))]
+    return min(((p, _stints(p, data["laps"], real)) for p in options),
+               key=lambda x: _paper_cost(track, x[1], slow))
+
+
+def what_if(season, round_, track, driver, plan):
+    """Where a driver would probably have finished with other pit stops, and ahead of whom."""
+    data, real = _open(season, round_, track, driver)
+    gaps, slow, longest = _gaps(data), _slow_laps(data), _longest(track, data)
+    stints = _checked(plan, real, data["laps"], longest)
     paper = _paper_cost(track, real, slow)
-    best = _best_call(track, slow, laps, tuple(sorted(longest.items())))
-    change = 0.0 if unchanged else _paper_cost(track, stints, slow) - paper
-    ideal = _stints(best, laps)
+    best, ideal = _best(track, data, real, slow, longest)
+    change, different = _paper_cost(track, stints, slow) - paper, _different(real, stints)
+    after = gaps[driver] + _draws(change, different)
     return {"driver": driver, "actual": data["results"][driver]["position"], "plan": plan,
-            **_outcome(gaps, driver, change, 0 if unchanged else _different(real, stints)),
+            **_outcome(gaps, driver, change, different),
+            "rivals": [{"id": d, "place": data["results"][d]["position"],
+                        "was_ahead": gaps[driver] < g, "ahead": float((after < g).mean()),
+                        "plan": _plan(data["cars"][d]["stints"])
+                        if _playable(data["cars"][d], data["laps"]) else None}
+                       for d, g in gaps.items() if d != driver],
             "best": {"plan": best, **_outcome(gaps, driver, _paper_cost(track, ideal, slow) - paper,
                                               _different(real, ideal))}}
+
+
+def _mistakes(track, real, slow, laps, longest):
+    """The best single change of each kind, with hindsight. Largest saving first."""
+    base, plan, found = _paper_cost(track, real, slow), _plan(real), []
+
+    def consider(kind, stop, options):
+        """Keep the best of several plans that all make the same kind of change."""
+        best = None
+        for option in options:
+            try:
+                stints = _checked(option, real, laps, longest)
+            except ValueError:
+                continue
+            saved = REAL_SHARE * (base - _paper_cost(track, stints, slow))
+            if best is None or saved > best[0]:
+                best = (saved, option)
+        if best and best[0] >= 1:
+            found.append({"kind": kind, "stop": stop, "seconds": round(best[0], 1),
+                          "plan": best[1]})
+
+    stops = plan["stops"]
+    for i, stop in enumerate(stops):
+        low = stops[i - 1]["lap"] + 1 if i else 1
+        high = stops[i + 1]["lap"] if i + 1 < len(stops) else laps
+        consider("move", i, ({**plan, "stops": [*stops[:i], {**stop, "lap": n}, *stops[i + 1:]]}
+                             for n in range(low, high) if n != stop["lap"]))
+        consider("tire", i + 1, ({**plan, "stops": [*stops[:i], {**stop, "tire": t},
+                                                    *stops[i + 1:]]}
+                                 for t in strategy.TIRES if t != stop["tire"]))
+        consider("drop", i, [{**plan, "stops": stops[:i] + stops[i + 1:]}])
+    consider("tire", 0, ({**plan, "start": t} for t in strategy.TIRES if t != plan["start"]))
+    taken = {s["lap"] for s in stops}
+    consider("add", None, ({**plan, "stops": sorted([*stops, {"lap": n, "tire": t}],
+                                                    key=lambda s: s["lap"])}
+                           for n in range(1, laps) if n not in taken for t in strategy.TIRES))
+    best = {m["kind"]: m for m in sorted(found, key=lambda m: m["seconds"])}
+    return sorted(best.values(), key=lambda m: -m["seconds"])
+
+
+def _explain(mistake, plan, slow, laps):
+    """One sentence about a mistake."""
+    new, i = mistake["plan"], mistake["stop"]
+    nth = ("first", "second", "third", "fourth", "fifth")
+    cheap = "when the field was slowed and stops were cheaper"
+
+    def is_cheap(lap):
+        return lap in slow or lap + 1 in slow
+    if mistake["kind"] == "move":
+        old, lap = plan["stops"][i]["lap"], new["stops"][i]["lap"]
+        text = (f"The {nth[i]} stop, on lap {old}, looks too {'early' if lap > old else 'late'}. "
+                f"Lap {lap} fits better")
+        return text + (f", {cheap}." if is_cheap(lap) and not is_cheap(old) else ".")
+    if mistake["kind"] == "tire":
+        tires = [[p["start"], *(s["tire"] for s in p["stops"])][i].lower() for p in (plan, new)]
+        where = "at the start" if i == 0 else f"after the {nth[i - 1]} stop"
+        return f"Tire choice {where}: {tires[1]}s fit that stint better than {tires[0]}s."
+    if mistake["kind"] == "drop":
+        return f"One stop too many? The stop on lap {plan['stops'][i]['lap']} looks unnecessary."
+    extra = next(s for s in new["stops"] if s["lap"] not in {x["lap"] for x in plan["stops"]})
+    return (f"One stop too few? An extra stop for {extra['tire'].lower()}s on lap {extra['lap']} "
+            + (f"would have paid off, {cheap}." if is_cheap(extra["lap"]) else "would have paid for itself."))
+
+
+def duel(season, round_, track, driver, rival, plan):
+    """Two drivers side by side: where the time went and whether a plan turns it around."""
+    if driver == rival:
+        raise ValueError("Choose two different drivers.")
+    data, real = _open(season, round_, track, driver)
+    theirs = _open(season, round_, track, rival)[1]
+    gaps, laps = _gaps(data), data["laps"]
+    slow, longest = _slow_laps(data), _longest(track, data)
+    stints = _checked(plan, real, laps, longest)
+    paper = {driver: _paper_laps(track, real, slow), rival: _paper_laps(track, theirs, slow)}
+
+    # Seconds the driver lost to the rival. Negative means gained.
+    gap = gaps[driver] - gaps[rival]
+    planned = REAL_SHARE * (paper[driver][-1] - paper[rival][-1])
+    lanes = {d: [p["lane"] for p in c["pits"] if p["lane"] and p["lap"] > 1
+                 and p["lane"] <= insights.RED_FLAG] for d, c in data["cars"].items()}
+    every = [x for v in lanes.values() for x in v]
+    usual = float(np.median(every)) if every else 0
+    # Only compare pit work when every stop of both drivers was timed.
+    timed = all(len(lanes[d]) == len(s) - 1 for d, s in ((driver, real), (rival, theirs)))
+    work = (sum(x - usual for x in lanes[driver]) - sum(x - usual for x in lanes[rival])
+            if timed else None)
+
+    # The gap lap by lap: really, and with the plan. Above zero, the driver is ahead.
+    a, b = data["clock"][driver], data["clock"][rival]
+    shown = range(min(len(a), len(b)))
+    changed = _paper_laps(track, stints, slow)
+    really = [round(b[n] - a[n], 1) for n in shown]
+    planned_gap = [round(b[n] - a[n] - REAL_SHARE * (changed[n] - paper[driver][n]), 1)
+                   for n in shown]
+
+    after = gaps[driver] + _draws(changed[-1] - paper[driver][-1], _different(real, stints))
+
+    def chance(answer):
+        """How often the driver is ahead when the rival also changes strategy."""
+        reply = _draws(_paper_cost(track, answer, slow) - paper[rival][-1],
+                       _different(theirs, answer), 2)
+        return float((after < gaps[rival] + reply).mean())
+    best, ideal = _best(track, data, theirs, slow, longest)
+    try:
+        copied = chance(_checked(plan, theirs, laps, longest))
+    except ValueError:                  # pragma: no cover - the same limits apply to both
+        copied = None
+
+    def lessons(stints):
+        now = _plan(stints)
+        return [{"text": _explain(m, now, slow, laps), "seconds": m["seconds"], "plan": m["plan"]}
+                for m in _mistakes(track, stints, slow, laps, longest)[:3]]
+    return {"driver": driver, "rival": rival, "gap": round(gap, 1),
+            "parts": {"strategy": round(planned, 1),
+                      "pits": None if work is None else round(work, 1),
+                      "rest": round(gap - planned - (work or 0), 1)},
+            "lessons": {"driver": lessons(real), "rival": lessons(theirs)},
+            "laps": {"real": really, "plan": None if stints == real else planned_gap},
+            "ahead": {"real": chance(theirs), "best": chance(ideal), "same": copied},
+            "rival_best": best}
 
 
 def _different(a, b):
@@ -368,19 +534,24 @@ def _different(a, b):
     return sum(x[0] != y[0] or abs(x[1] - y[1]) > 1 for x, y in zip(a, b)) / len(a)
 
 
+def _draws(paper, different, seed=1):
+    """1000 realistic versions of a paper time difference.
+
+    The same random numbers every time, so that comparing two plans is fair.
+    """
+    shares, noise = random.Random(0), random.Random(seed)
+    return np.array([paper * shares.gauss(REAL_SHARE, SHARE_ERROR)
+                     + noise.gauss(0, NOISE) * different for _ in range(1000)])
+
+
 def _outcome(gaps, driver, paper, different):
-    """Turn a paper time difference into a realistic one, with a range of places."""
-    others = np.array([g for d, g in gaps.items() if d != driver])
-    # The same random draws every time, so that comparing two plans is fair.
-    rng, places = random.Random(1), []
-    for _ in range(1000):
-        share, noise = rng.gauss(REAL_SHARE, SHARE_ERROR), rng.gauss(0, NOISE) * different
-        change = paper * share + noise
-        places.append(1 + int((others < gaps[driver] + change).sum()))
+    """Seconds and a range of places for a paper time difference."""
+    others = np.sort([g for d, g in gaps.items() if d != driver])
+    places = 1 + np.searchsorted(others, gaps[driver] + _draws(paper, different))
     low, middle, high = np.percentile(places, [10, 50, 90])
     return {"seconds": round(paper * REAL_SHARE, 1), "place": round(middle), "from": round(low),
-            "to": round(high), "win": sum(p == 1 for p in places) / 1000,
-            "podium": sum(p <= 3 for p in places) / 1000}
+            "to": round(high), "win": float((places == 1).mean()),
+            "podium": float((places <= 3).mean())}
 
 
 @lru_cache(maxsize=256)

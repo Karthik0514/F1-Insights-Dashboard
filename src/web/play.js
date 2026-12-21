@@ -137,7 +137,7 @@ const stintsOf = (plan, laps) => {
   return ends.map((end, i) => ({ tire: i ? plan.stops[i - 1].tire : plan.start, from: i ? ends[i - 1] + 1 : 1, to: end, laps: end - (i ? ends[i - 1] : 0) }));
 };
 const loss = (t, kind, age) => t.tires[kind].offset + t.tires[kind].wear * age + strat.data.cliff * Math.max(0, age + 1 - t.tires[kind].life) ** 2;
-const strip = (plan, laps) => html`<div class="strip" title="${stintsOf(plan, laps).map((s) => `${name(s.tire)}, ${s.laps} laps`).join("; ")}">${stintsOf(plan, laps).map((s) => html`<i class="${s.tire}" style="flex:${s.laps}"></i>`)}</div>
+export const strip = (plan, laps) => html`<div class="strip" title="${stintsOf(plan, laps).map((s) => `${name(s.tire)}, ${s.laps} laps`).join("; ")}">${stintsOf(plan, laps).map((s) => html`<i class="${s.tire}" style="flex:${s.laps}"></i>`)}</div>
   <span class="muted small">${plan.start[0]}${plan.stops.map((s) => ` ${s.lap} ${s.tire[0]}`).join("")}</span>`;
 const fresh = (t) => ({ start: "MEDIUM", stops: [{ lap: Math.round(t.laps / 2), tire: "HARD" }] });
 

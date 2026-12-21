@@ -6,7 +6,7 @@ import pytest
 from test_app import DRIVERS, client, join  # noqa: F401  (client is a fixture)
 
 from src import app as web
-from src import auth, db, openf1, replay, strategy
+from src import auth, config, db, media, openf1, replay, strategy
 
 LAPS = 40
 
@@ -68,6 +68,65 @@ def test_what_if_says_when_it_cannot_help(raced):
     with db.connect() as con:
         con.execute("UPDATE lap_sessions SET loaded_at = 2")
     assert "red flag" in raced.get("/api/whatif/2024/12").json()["problem"]
+
+
+def ask(c, path, driver, plan, **more):
+    r = c.post(f"/api/{path}/2024/12", json={"driver": driver, "plan": plan, **more})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_what_if_names_who_would_be_beaten(raced):
+    plans = {d["id"]: d["plan"] for d in raced.get("/api/whatif/2024/12").json()["drivers"]}
+    who = raced.order[4]
+    same = ask(raced, "whatif", who, plans[who])
+    assert len(same["rivals"]) == 9
+    assert all(r["ahead"] == r["was_ahead"] and r["driver"]["last"] for r in same["rivals"])
+    best = ask(raced, "whatif", who, same["best"]["plan"])
+    assert all(b["ahead"] >= 0.5 for b, r in zip(best["rivals"], same["rivals"]) if r["was_ahead"])
+
+
+def test_head_to_head_adds_up(raced):
+    plans = {d["id"]: d["plan"] for d in raced.get("/api/whatif/2024/12").json()["drivers"]}
+    a, b = raced.order[1], raced.order[0]
+    d = ask(raced, "duel", a, plans[a], rival=b)
+    assert d["gap"] > 0 and d["laps"]["plan"] is None and len(d["laps"]["real"]) == LAPS
+    assert d["parts"]["pits"] == 1.0            # their stop really took a second longer
+    assert sum(d["parts"].values()) == pytest.approx(d["gap"], abs=0.2)
+    assert d["ahead"]["real"] == 0
+    for lesson in d["lessons"]["driver"]:       # trying a lesson gives what it promised
+        tried = ask(raced, "whatif", a, lesson["plan"])
+        assert tried["seconds"] == pytest.approx(-lesson["seconds"], abs=0.11)
+        after = ask(raced, "duel", a, lesson["plan"], rival=b)
+        assert len(after["laps"]["plan"]) == LAPS and after["ahead"]["best"] is not None
+
+
+def test_head_to_head_refuses_nonsense(raced):
+    plan = {"start": "MEDIUM", "stops": [{"lap": 20, "tire": "HARD"}]}
+    for driver, rival in (("d1", "d1"), ("d1", "nobody"), ("nobody", "d1")):
+        r = raced.post("/api/duel/2024/12", json={"driver": driver, "rival": rival, "plan": plan})
+        assert r.status_code == 400
+    r = raced.post("/api/duel/2024/99", json={"driver": "d1", "rival": "d2", "plan": plan})
+    assert r.status_code == 404
+
+
+def test_contradictory_tire_records_are_left_out():
+    stints = [{"tire": "SOFT", "from": 1, "to": 10}, {"tire": "HARD", "from": 11, "to": 40}]
+    assert replay._playable({"stints": stints, "pits": [{"lap": 10}]}, 40)
+    assert replay._playable({"stints": stints, "pits": []}, 40)
+    assert not replay._playable({"stints": stints, "pits": [{"lap": 25}]}, 40)
+    assert not replay._playable({"stints": stints, "pits": [{"lap": 10}, {"lap": 30}]}, 40)
+
+
+def test_pictures_survive_a_small_spelling_mistake(client, monkeypatch, tmp_path):  # noqa: F811
+    (tmp_path / "drivers").mkdir()
+    for name in ("giovinnazi.jpg", "someone_else.jpg"):
+        (tmp_path / "drivers" / name).write_bytes(b"x")
+    monkeypatch.setattr(config, "MEDIA_DIR", tmp_path)
+    with db.connect() as con:
+        con.execute("INSERT INTO drivers (driver_id, given_name, family_name) "
+                    "VALUES ('giovinazzi', 'Antonio', 'Giovinazzi')")
+    assert media.manifest()["drivers"] == {"giovinazzi": "/media/drivers/giovinnazi.jpg"}
 
 
 def test_pit_wall_compares_teams(raced):

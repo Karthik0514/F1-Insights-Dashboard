@@ -886,8 +886,26 @@ class WhatIf(BaseModel):
 def what_if(season: int, round_: int, body: WhatIf):
     race = _race(season, round_)
     try:
-        return replay.what_if(season, round_, race["circuit_id"], body.driver,
-                              body.plan.model_dump())
+        found = replay.what_if(season, round_, race["circuit_id"], body.driver,
+                               body.plan.model_dump())
+    except ValueError as exc:
+        raise UserError(str(exc)) from None
+    names, teams, current = _driver_names(), _team_names(), _driver_teams(season)
+    for r in found["rivals"]:
+        r["driver"] = _driver_view(r["id"], names, teams, current.get(r["id"]))
+    return found
+
+
+class Duel(WhatIf):
+    rival: str
+
+
+@app.post("/api/duel/{season}/{round_}")
+def duel(season: int, round_: int, body: Duel):
+    race = _race(season, round_)
+    try:
+        return replay.duel(season, round_, race["circuit_id"], body.driver, body.rival,
+                           body.plan.model_dump())
     except ValueError as exc:
         raise UserError(str(exc)) from None
 
