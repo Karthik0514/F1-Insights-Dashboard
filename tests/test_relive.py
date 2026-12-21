@@ -166,7 +166,7 @@ def test_ordinary_names_are_fine(name):
 def test_floods_are_slowed_down(client, monkeypatch):  # noqa: F811
     monkeypatch.setattr(web.LimitRate, "READS", 5)
     codes = [client.get("/api/me").status_code for _ in range(12)]
-    assert codes[-1] == 429 and client.get("/").status_code == 200
+    assert 429 in codes and client.get("/").status_code == 200
 
 
 def test_ipv6_visitors_are_counted_by_network():

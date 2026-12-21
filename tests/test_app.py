@@ -53,6 +53,9 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(auth, "attempts", auth.Throttle(10, 900))
     monkeypatch.setattr(auth, "account_attempts", auth.Throttle(100, 900))
     monkeypatch.setattr(auth, "signups", auth.Throttle(20, 900))
+    # All tests come from one address, so together they would hit the request limits.
+    monkeypatch.setattr(web.LimitRate, "READS", 10 ** 6)
+    monkeypatch.setattr(web.LimitRate, "WRITES", 10 ** 6)
     predictions._latest.clear()
     db.init()
     now = datetime.now(timezone.utc)
