@@ -162,6 +162,17 @@ def test_shield_hides_every_trace_of_an_unseen_race(client):  # noqa: F811
     assert everything(client, {}) != open_
 
 
+def test_home_names_the_champion_of_the_last_full_season(client):  # noqa: F811
+    d = client.get("/api/home").json()["champion"]
+    assert d["season"] == client.year - 1 or d["season"] == 2024
+    table = client.get(f"/api/standings/{d['season']}").json()["drivers"]
+    assert d["entity_id"] == table[0]["entity_id"] and d["second"]["behind"] >= 0
+    # On the morning of the final race that season has no champion yet.
+    last = max(r["round"] for r in client.get(f"/api/races/{d['season']}").json()["races"])
+    early = client.get("/api/home", headers={"X-As-Of": f"{d['season']}-{last}"}).json()
+    assert early["champion"] is None or early["champion"]["season"] < d["season"]
+
+
 def test_shield_is_off_once_everything_was_seen(client):  # noqa: F811
     d = client.get("/api/status", headers={"X-Seen": f"{client.year}-4"}).json()
     assert d["hidden"] is None and d["latest"][0]["round"] == 4

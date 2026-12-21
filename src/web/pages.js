@@ -1,7 +1,7 @@
 // One function per page. Each returns the page's markup.
 
 import {
-  $, OUTCOME, api, arrow, asOf, comparison, current, day, driver, face, finish, followButton, full, head,
+  $, OUTCOME, api, arrow, asOf, avatar, comparison, current, day, driver, face, finish, followButton, full, head,
   hiddenFrom, html, joinActions, lineChart, media, mine, pct, plural, podium, points, predictionTable, put,
   raceIso, resultTable, seasonPicker, standingsTable, state, tag, teamStyle, trackMap, when,
 } from "./core.js";
@@ -32,29 +32,58 @@ const opening = (circuit, driverId, copy) => {
     <div class="wrap"><div class="copy">${copy}</div>${video && html`<button class="btn slim pause" data-act="pause">Pause video</button>`}</div></section>`;
 };
 
-function hero(d) {
-  const [champion, second] = d.drivers, { hidden } = state.status;
-  if (hidden && !d.next) {
-    return opening(hidden.circuit_id, null, html`<p>Round ${hidden.round}, ${hidden.locality}, ${hidden.country}</p><h1>${hidden.name}</h1>
-      <p class="muted">You have not seen this race yet, so its result is hidden everywhere.</p>
-      <div class="actions"><a class="btn primary" href="/replay/${hidden.season}/${hidden.round}">Watch the replay${arrow}</a></div>`);
-  }
-  if (d.next) {
-    const { race, prediction } = d.next, link = `/race/${race.season}/${race.round}`;
-    return opening(race.circuit_id, prediction?.drivers[0].driver.id, html`<p>Round ${race.round}, ${race.locality}, ${race.country}</p><h1>${race.name}</h1>
-      <p class="muted">${when(race)}</p>
-      <dl class="facts">${race.started ? html`<div><dt>Status</dt><dd>${hidden ? "Result hidden" : "Awaiting result"}</dd></div>` : asOf() ? html`<div><dt>It is</dt><dd>Race morning</dd></div>` : html`<div><dt>Lights out in</dt><dd data-until="${race.start}"></dd></div>`}
-      ${prediction && html`<div><dt>Our favorite</dt><dd>${prediction.drivers[0].driver.last}, ${pct(prediction.drivers[0].win)}</dd></div>`}</dl>
-      <div class="actions">${hiddenFrom(race.season, race.round) ? html`<a class="btn primary" href="/replay/${race.season}/${race.round}">Watch the race${arrow}</a><a class="btn" href="${link}">Race details</a>` : race.started ? html`<a class="btn primary" href="${link}">Race details${arrow}</a>` : html`<a class="btn primary" href="/picks">Pick your podium${arrow}</a><a class="btn" href="${link}">Race details</a>`}</div>`);
-  }
-  if (d.finished && champion) {
-    return opening(d.last.race.circuit_id, champion.entity_id, html`<p>${d.season} world champion</p><h1>${full(champion.driver)}</h1>
-      <dl class="facts"><div><dt>Points</dt><dd>${points(champion.points)}</dd></div><div><dt>Wins</dt><dd>${champion.wins}</dd></div>${second && html`<div><dt>Ahead of ${second.driver.last} by</dt><dd>${points(champion.points - second.points)}</dd></div>`}</dl>
-      <p class="muted">The season is over and the next calendar is not out yet. The games never stop.</p>
-      <div class="actions"><a class="btn primary" href="/play">Play today's games${arrow}</a><a class="btn" href="/standings/${d.season}">Final standings</a></div>`);
-  }
-  return opening(d.last?.race.circuit_id, champion?.entity_id, html`<h1>${d.season} season</h1><p>${d.races_done} of ${d.races_total} races completed. The next race has not been announced.</p>
-    <div class="actions"><a class="btn primary" href="/play">Play today's games${arrow}</a></div>`);
+// In the time machine the page opens on the race of that morning.
+function morning({ race, prediction }) {
+  const link = `/race/${race.season}/${race.round}`;
+  return opening(race.circuit_id, prediction?.drivers[0].driver.id, html`<p>Round ${race.round}, ${race.locality}, ${race.country}</p><h1>${race.name}</h1>
+    <p class="muted">${when(race)}</p>
+    <dl class="facts"><div><dt>It is</dt><dd>Race morning</dd></div>${prediction && html`<div><dt>Our favorite</dt><dd>${prediction.drivers[0].driver.last}, ${pct(prediction.drivers[0].win)}</dd></div>`}</dl>
+    <div class="actions"><a class="btn primary" href="/replay/${race.season}/${race.round}">Watch the race${arrow}</a><a class="btn" href="${link}">Race details</a></div>`);
+}
+
+function welcome(d) {
+  const newest = state.status.latest[0];
+  return opening(d.last?.race.circuit_id, d.champion?.entity_id, html`<h1>Relive every race. Rewrite the strategy.</h1>
+    <p class="lead">Watch real Formula 1 races lap by lap without spoilers, then change the pit stops and see who you would have beaten. Free, made for fans.</p>
+    <div class="actions">${newest && html`<a class="btn primary" href="/replay/${newest.season}/${newest.round}">Watch the ${newest.name}${arrow}</a>`}<a class="btn" href="/play">Play today's games</a></div>`);
+}
+
+// A large panel about one driver, in the team's color.
+const spotlight = (d, label, body, link) => html`<article class="spot" style="${teamStyle(d.team_id)}">${face(d)}<div class="copy"><p>${label}</p><h3><a href="/driver/${d.id}">${full(d)}</a></h3>${body}${link}</div></article>`;
+
+function latest(d) {
+  const { champion, last } = d, leader = d.drivers[0], over = champion?.season === d.season;
+  const top = over ? champion : leader, second = d.drivers[1];
+  const behind = over ? champion.second : second && { last: second.driver.last, behind: leader.points - second.points };
+  const [winner, ...others] = last?.podium || [], race = last?.race;
+  const start = winner && (winner.grid === 1 ? "Won from pole position" : winner.grid ? `Won from P${winner.grid} on the grid` : "Won from the pit lane");
+  return html`<section class="section"><div class="title"><h2>${over ? `The ${d.season} season` : `${d.season}: ${d.races_done} of ${d.races_total} races done`}</h2><a href="/races/${d.season}">All races</a></div>
+    <div class="spots">${top && spotlight(top.driver, over ? `${d.season} world champion` : "Championship leader", html`<dl class="facts"><div><dt>Points</dt><dd>${points(top.points)}</dd></div><div><dt>Wins</dt><dd>${top.wins}</dd></div>${behind && html`<div><dt>Ahead of ${behind.last} by</dt><dd>${points(behind.behind)}</dd></div>`}</dl>
+        ${!over && champion && html`<p class="muted">Reigning champion: ${full(champion.driver)}, ${champion.season}</p>`}`, html`<div class="actions"><a class="btn" href="/standings/${d.season}">${over ? "Final standings" : "Standings"}${arrow}</a></div>`)}
+      ${winner && spotlight(winner.driver, `${race.name} winner`, html`<p class="muted">${day(raceIso(race))}. ${start}.</p>
+        <ol class="others">${others.map((r) => html`<li><b class="num">${r.position}</b>${driver(r.driver, false)}<span class="num muted">${r.time}</span></li>`)}</ol>`, html`<div class="actions"><a class="btn" href="/race/${race.season}/${race.round}">Full result${arrow}</a></div>`)}</div></section>`;
+}
+
+function upNext({ race, prediction }) {
+  const hidden = hiddenFrom(race.season, race.round), pick = prediction?.drivers[0], link = `/race/${race.season}/${race.round}`;
+  return html`<section class="panel upnext">${trackMap(race.circuit_id, "loop")}<div class="section"><p class="muted">Next race: round ${race.round}, ${race.locality}, ${race.country}</p><h2>${race.name}</h2><p>${when(race)}</p>
+    <dl class="facts">${race.started ? html`<div><dt>Status</dt><dd>${hidden ? "Result hidden" : "Awaiting result"}</dd></div>` : html`<div><dt>Lights out in</dt><dd data-until="${race.start}"></dd></div>`}${pick && html`<div><dt>Our favorite</dt><dd>${pick.driver.last}, ${pct(pick.win)}</dd></div>`}</dl>
+    <div class="actions">${!race.started && html`<a class="btn primary" href="/picks">Pick your podium${arrow}</a>`}<a class="btn" href="${link}">Race details</a></div></div></section>`;
+}
+
+function features(d) {
+  const newest = state.status.latest[0], on = Boolean(state.status.hidden), top = d.drivers[0]?.driver;
+  const called = d.record && Math.round(d.record.model.winner * d.races_done);
+  const tile = (size, art, title, text, action) => html`<article class="panel tile ${size}">${art}<div class="copy"><h3>${title}</h3><p class="muted">${text}</p>${action}</div></article>`;
+  const go = (href, text) => html`<a class="btn slim" href="${href}">${text}${arrow}</a>`;
+  const bars = (name, parts) => html`<span>${name}</span><div class="strip big">${parts.map(([kind, laps]) => html`<i class="${kind}" style="flex:${laps}"></i>`)}</div>`;
+  return html`<section class="section"><h2>Everything you can do here</h2><div class="tiles">
+    ${tile("large", html`<div class="art track" aria-hidden="true">${trackMap(d.last?.race.circuit_id || "monza", "loop")}</div>`, "Race replays", "Start on the real grid, follow your driver and zoom in on their car. Every race since 2023, with commentary, tires and gaps on each lap.", go("/relive", "Choose a race"))}
+    ${tile("", html`<div class="art plans" aria-hidden="true">${bars("Theirs", [["SOFT", 14], ["MEDIUM", 20], ["SOFT", 24]])}${bars("Yours", [["HARD", 36], ["SOFT", 22]])}</div>`, "What if?", "Move a real pit stop, change the tires and go head to head with any rival. See what went wrong, and who the better call would have beaten.", newest && go(`/whatif/${newest.season}/${newest.round}`, "Change a strategy"))}
+    ${tile("", html`<div class="art shield" aria-hidden="true"><b>P1</b><i></i><b>P2</b><i></i><b>P3</b><i></i></div>`, "Spoiler shield", on ? "Results you have not seen are hidden on every page, standings included." : "Missed a race? Hide its result on every page, standings included, until you have watched the replay.", on ? go("/relive", "Shield settings") : html`<button class="btn slim" data-act="shield-on">Hide the latest result</button>`)}
+    ${tile("third", html`<div class="art" aria-hidden="true"><div class="mini-steps"><i>2</i><i>1</i><i>3</i></div></div>`, "Daily games", "Race your strategy against other fans and the AI, call the podium, or name a mystery race.", go("/play", "Play today"))}
+    ${tile("third", html`<div class="art figure" aria-hidden="true">${called != null ? html`<b>${called}<small> of ${d.races_done}</small></b>` : html`<b>?</b>`}</div>`, "Predictions", `${called != null ? `Winners our model called in ${d.season}. ` : ""}It learns after every race and shows its mistakes.`, go("/predictions", "See the record"))}
+    ${tile("third", html`<div class="art faces" aria-hidden="true">${d.drivers.slice(0, 4).map((r) => avatar(r.driver))}</div>`, "Driver telemetry", "Speed, throttle and brakes on a qualifying lap, compared with any rival.", top && go(`/driver/${top.id}?tab=telemetry`, `See ${top.last}'s lap`))}</div></section>`;
 }
 
 const followCard = (f) => html`<article class="panel follow-card" style="${teamStyle(f.driver.team_id)}">
@@ -65,19 +94,16 @@ const followCard = (f) => html`<article class="panel follow-card" style="${teamS
     <div class="form">${f.recent.map((r) => html`<a href="/race/${r.season}/${r.round}" title="${r.name} ${r.season}" aria-label="${r.name}: ${finish(r)}">${finish(r)}</a>`)}</div></div>`}</article>`;
 
 export async function home() {
-  const d = await api("home"), { me } = state;
-  return html`<div class="stack">${hero(d)}
-    ${!state.status.hidden && state.status.latest.length > 0 && html`<section class="panel feature promo"><h2>Missed a race?</h2><p>Hide the result on every page, then watch the real race unfold lap by lap. Or go back to any race morning and change a team's strategy.</p>
-      <div class="actions"><button class="btn primary" data-act="shield-on">Hide the latest result</button><a class="btn" href="/relive">See what you can relive${arrow}</a></div></section>`}
-    ${d.last && html`<section class="section"><div class="title"><h2>${d.last.race.name} podium</h2><a href="/race/${d.last.race.season}/${d.last.race.round}">Full result</a></div>${podiumSteps(d.last.podium.map((r) => r.driver), (x) => html`<small>${x.team}</small>`)}</section>`}
-    <section class="section"><div class="title"><h2>Your drivers</h2>${me && html`<a href="/drivers/${d.season}">Find drivers</a>`}</div>
-    ${d.followed.length ? html`<div class="cols">${d.followed.map(followCard)}</div>` : html`<div class="panel empty"><p>${me
-      ? "You are not following anyone yet. Follow a driver to see their results here."
-      : "Create a free account to follow your favorite drivers and see their results here."}</p>
-      ${me ? html`<a class="btn primary" href="/drivers/${d.season}">Choose drivers</a>` : joinActions}</div>`}</section>
-    <div class="cols"><section class="section"><div class="title"><h2>Drivers' championship</h2><a href="/standings/${d.season}">Full table</a></div>${standingsTable(d.drivers, "driver", true)}</section>
-    <section class="section"><div class="title"><h2>Constructors' championship</h2><a href="/standings/${d.season}?view=constructors">Full table</a></div>${standingsTable(d.constructors, "constructor", true)}</section></div>
-    ${d.record && html`<section class="section"><div class="title"><h2>How our ${d.season} predictions did</h2><a href="/predictions/${d.season}">Race by race</a></div>${comparison(d.record)}</section>`}</div>`;
+  const d = await api("home"), { me } = state, travel = asOf() && d.next;
+  return html`<div class="stack">${travel ? morning(d.next) : welcome(d)}
+    ${d.drivers.length > 0 && latest(d)}
+    ${!travel && d.next && upNext(d.next)}
+    ${me && html`<section class="section"><div class="title"><h2>Your drivers</h2><a href="/drivers/${d.season}">Find drivers</a></div>
+      ${d.followed.length ? html`<div class="cols">${d.followed.map(followCard)}</div>` : html`<div class="panel empty"><p>You are not following anyone yet. Follow a driver to see their results here.</p><a class="btn primary" href="/drivers/${d.season}">Choose drivers</a></div>`}</section>`}
+    ${features(d)}
+    ${d.drivers.length > 0 && html`<div class="cols"><section class="section"><div class="title"><h2>Drivers' championship</h2><a href="/standings/${d.season}">Full table</a></div>${standingsTable(d.drivers, "driver", true)}</section>
+    <section class="section"><div class="title"><h2>Constructors' championship</h2><a href="/standings/${d.season}?view=constructors">Full table</a></div>${standingsTable(d.constructors, "constructor", true)}</section></div>`}
+    ${!me && html`<section class="join"><h2>Make it your team's site</h2><p>With a free account you can follow drivers, save your picks and climb the leaderboards. Choose a favorite and the site takes on their team's color.</p>${joinActions}</section>`}</div>`;
 }
 
 // -------------------------------------------------------------- predictions

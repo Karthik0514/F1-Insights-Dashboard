@@ -366,6 +366,21 @@ def _results(season, round_, kind):
 
 # ----------------------------------------------------------------- public data
 
+def _champion():
+    """The driver who won the newest season that has been run to the end."""
+    found = db.row("""SELECT season FROM races LEFT JOIN
+        (SELECT DISTINCT season, round, 1 AS held FROM results WHERE kind='race')
+        USING (season, round) GROUP BY season HAVING COUNT(held) = COUNT(*)
+        ORDER BY season DESC LIMIT 1""")
+    table = _standings(found["season"], "driver") if found else []
+    if not table or table[0]["position"] != 1:
+        return None
+    second = table[1] if len(table) > 1 else None
+    return {"season": found["season"], **table[0],
+            "second": second and {"last": second["driver"]["last"],
+                                  "behind": table[0]["points"] - second["points"]}}
+
+
 @app.get("/api/home")
 def home(user=Depends(current_user)):
     season = _result_season()
@@ -392,7 +407,7 @@ def home(user=Depends(current_user)):
                              else _driver_view(driver_id, names, teams),
                              "standing": table.get(driver_id), "recent": recent})
     return {
-        "season": season, "races_done": done, "races_total": total,
+        "season": season, "races_done": done, "races_total": total, "champion": _champion(),
         "finished": done == total and total > 0,
         "last": {"race": _race_view(last),
                  "podium": _results(last["season"], last["round"], "race")[:3]} if last else None,
