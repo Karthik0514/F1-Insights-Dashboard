@@ -5,6 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = Path(__file__).resolve().parent / "web"
+MEDIA_DIR = Path(os.environ.get("F1_MEDIA_PATH", ROOT / "media"))
 DB_PATH = Path(os.environ.get("F1_DB_PATH", ROOT / "data" / "app.db"))
 
 API_BASE = os.environ.get("F1_API_BASE", "https://api.jolpi.ca/ergast/f1")

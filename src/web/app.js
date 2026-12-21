@@ -1,17 +1,20 @@
 // Routing, page chrome and user actions.
 
 import { $, api, current, head, hideReadout, html, put, state } from "./core.js";
+import { enhance, setAccent, still } from "./motion.js";
 import * as pages from "./pages.js";
+import * as games from "./play.js";
 
 const ROUTES = {
   "": [pages.home, "F1 Insights"], predictions: [pages.predictions, "Predictions"],
-  simulator: [pages.simulator, "Starting grid simulator"], picks: [pages.picks, "Podium picks"],
+  simulator: [pages.simulator, "Starting grid simulator"], picks: [games.picks, "Podium picks"],
+  play: [games.play, "Play"], strategy: [games.strategy, "Strategy race"], leaderboards: [games.leaderboards, "Leaderboards"],
   races: [pages.races, "Races"], race: [pages.race, "Race"], standings: [pages.standings, "Standings"],
   drivers: [pages.drivers, "Drivers"], driver: [pages.driverPage, "Driver"], login: [pages.login, "Log in"],
   signup: [pages.signup, "Sign up"], reset: [pages.reset, "Reset your password"],
   account: [pages.account, "Your account"], about: [pages.about, "About"],
 };
-const NAV = [["", "Home"], ["predictions", "Predictions"], ["simulator", "Simulator"], ["picks", "Picks"],
+const NAV = [["", "Home"], ["play", "Play"], ["predictions", "Predictions"],
   ["races", "Races"], ["standings", "Standings"], ["drivers", "Drivers"]];
 const main = $("#main");
 const segments = () => location.pathname.split("/").filter(Boolean).map((s) => {
@@ -20,15 +23,15 @@ const segments = () => location.pathname.split("/").filter(Boolean).map((s) => {
 
 function paintChrome() {
   const { me, status } = state, here = segments()[0] || "";
-  const active = { race: "races", driver: "drivers" }[here] || here;
+  const active = { race: "races", driver: "drivers", strategy: "play", picks: "play", simulator: "play", leaderboards: "play" }[here] || here;
   $("#nav").innerHTML = put(NAV.map(([path, name]) => html`<a href="/${path}" ${current(path === active)}>${name}</a>`));
   $("#account").innerHTML = put(me ? html`<a href="/account" ${current(here === "account")}>${me.name}</a>`
-    : html`<a href="/login">Log in</a><a class="solid" href="/signup">Sign up</a>`);
+    : html`<a href="/login">Log in</a><a class="btn primary slim" href="/signup">Sign up</a>`);
   const tab = $("#nav [aria-current]");
   if (tab) $("#nav").scrollLeft = tab.offsetLeft - ($("#nav").clientWidth - tab.offsetWidth) / 2;
   const updated = status.updated && new Date(status.updated * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   $("#footer").innerHTML = put(html`${updated && html`<div>Data updated ${updated}.${status.problems ? " Some results are still being checked against the official standings." : ""}</div>`}
-    <div>Unofficial app, not associated with Formula 1. Data from Jolpica F1 (CC BY-NC-SA 4.0). <a href="/about">About, data and privacy</a></div>`);
+    <div>Unofficial app, not associated with Formula 1. Data from Jolpica F1 and OpenF1 (CC BY-NC-SA 4.0). <a href="/about">About, data and privacy</a></div>`);
 }
 
 let visit = 0;
@@ -46,6 +49,7 @@ async function render({ stay = false, focus } = {}) {
   let view;
   try {
     state.status = await api("status");
+    setAccent(state.me?.team || state.status.leader_team);
     if (id !== visit) return undefined;
     const [page, title] = Object.hasOwn(ROUTES, name) ? ROUTES[name] : [];
     document.title = title || "Page not found";
@@ -58,13 +62,19 @@ async function render({ stay = false, focus } = {}) {
     if (waiting) setTimeout(() => { if (id === visit) render({ stay: true }); }, 8000);
   }
   if (id !== visit) return undefined;     // a newer navigation replaced this one
-  main.innerHTML = put(view);
-  paintChrome();
+  const swap = () => {
+    main.innerHTML = put(view);
+    paintChrome();
+    if (!stay) scrollTo(0, 0);
+    enhance(main, { first: !stay, onDone: () => render({ stay: true }) });
+  };
+  // Cross-fade between pages where the browser supports it.
+  if (!stay && id > 1 && !still.matches && document.startViewTransition) {
+    await document.startViewTransition(swap).updateCallbackDone;
+  } else swap();
+  if (id !== visit) return undefined;
   if (focus) $(focus)?.focus();
-  else if (!stay) {
-    scrollTo(0, 0);
-    if (id > 1) main.focus({ preventScroll: true });
-  }
+  else if (!stay && id > 1) main.focus({ preventScroll: true });
   return undefined;
 }
 
@@ -110,6 +120,29 @@ const actions = {
   down: ({ i }) => pages.moveSlot(Number(i), Number(i) + 1, "down"),
   shuffle: pages.shuffleGrid,
   "reset-grid": pages.resetGrid,
+  pick: (data) => games.pick(data),
+  unpick: games.unpick,
+  async "save-picks"() {
+    toast(await games.savePicks());
+    return render();
+  },
+  tire: games.setTire,
+  "add-stop": games.addStop,
+  "drop-stop": games.dropStop,
+  async enter() {
+    if (!state.me) return go("/signup");
+    await games.enterDaily();
+    toast("You are in today's race");
+    return render({ stay: true });
+  },
+  race: games.startRace,
+  replay: games.watchDaily,
+  skip: games.skipReplay,
+  pause(_, button) {
+    const video = $(".opening video");
+    if (video.paused) video.play(); else video.pause();
+    button.textContent = video.paused ? "Play video" : "Pause video";
+  },
 };
 
 const forms = {
@@ -122,12 +155,6 @@ const forms = {
     state.me = null;
     toast("Account deleted");
     return go("/");
-  },
-  async picks(values, form) {
-    if (new Set(Object.values(values)).size < 3) throw new Error("Choose three different drivers.");
-    await api(`picks/${form.dataset.race}`, "PUT", values);
-    toast("Picks saved");
-    return render({ stay: true });
   },
 };
 
@@ -144,7 +171,7 @@ document.addEventListener("click", async (event) => {
   const button = event.target.closest("[data-act]");
   if (button) {
     button.disabled = true;
-    try { await actions[button.dataset.act](button.dataset); }
+    try { await actions[button.dataset.act](button.dataset, button); }
     catch (error) { if (!await expired(error)) toast(error.message); }
     if (button.isConnected) button.disabled = false;
     return;
@@ -171,15 +198,16 @@ document.addEventListener("submit", async (event) => {
 });
 
 // Drag and drop on the starting grid.
+// The same handlers let a driver be dragged onto a podium step.
 let dragged = null;
-const slotOf = (event) => event.target.closest?.(".slot");
+const slotOf = (event) => event.target.closest?.(dragged?.id ? "button.step" : ".slot");
 const clearOver = () => document.querySelectorAll(".over").forEach((s) => s.classList.remove("over"));
 document.addEventListener("dragstart", (event) => {
-  const slot = slotOf(event);
+  const slot = event.target.closest?.(".slot, .chip");
   if (!slot) return;
-  dragged = Number(slot.dataset.i);
+  dragged = { i: Number(slot.dataset.i), id: slot.dataset.id };
   event.dataTransfer.effectAllowed = "move";
-  event.dataTransfer.setData("text/plain", slot.dataset.i);
+  event.dataTransfer.setData("text/plain", slot.textContent.trim());
 });
 document.addEventListener("dragover", (event) => {
   const slot = slotOf(event);
@@ -192,11 +220,13 @@ document.addEventListener("drop", async (event) => {
   const slot = slotOf(event);
   if (!slot || dragged === null) return;
   event.preventDefault();
-  const from = dragged;
+  const from = dragged.i, { id } = dragged;
   dragged = null;
+  if (id) { games.pick({ id }, Number(slot.dataset.i)); return; }
   try { await pages.moveSlot(from, Number(slot.dataset.i)); } catch (error) { toast(error.message); }
 });
 document.addEventListener("dragend", () => { dragged = null; clearOver(); });
 
 addEventListener("popstate", () => render());
-loadMe().catch(() => {}).then(() => render());
+const loadTracks = async () => { state.tracks = await (await fetch("/static/tracks.json")).json(); };
+Promise.allSettled([loadMe(), loadTracks()]).then(() => render());

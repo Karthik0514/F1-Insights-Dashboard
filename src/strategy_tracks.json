@@ -1,0 +1,631 @@
+{
+ "races": 85,
+ "laps": 77983,
+ "safety_car_stop": 0.69,
+ "tracks": {
+  "albert_park": {
+   "laps": 58,
+   "lap": 84.84,
+   "fuel": 0.0525,
+   "pit": 20.6,
+   "safety_car": 0.56,
+   "tires": {
+    "SOFT": {
+     "offset": -0.189,
+     "wear": 0.0652,
+     "life": 18
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0468,
+     "life": 27
+    },
+    "HARD": {
+     "offset": 0.13,
+     "wear": 0.0264,
+     "life": 45
+    }
+   }
+  },
+  "americas": {
+   "laps": 56,
+   "lap": 101.93,
+   "fuel": 0.062,
+   "pit": 21.3,
+   "safety_car": 0.33,
+   "tires": {
+    "SOFT": {
+     "offset": -0.17,
+     "wear": 0.0568,
+     "life": 28
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0552,
+     "life": 31
+    },
+    "HARD": {
+     "offset": 0.133,
+     "wear": 0.0438,
+     "life": 39
+    }
+   }
+  },
+  "bahrain": {
+   "laps": 57,
+   "lap": 98.6,
+   "fuel": 0.0646,
+   "pit": 23.7,
+   "safety_car": 0.39,
+   "tires": {
+    "SOFT": {
+     "offset": -0.164,
+     "wear": 0.1023,
+     "life": 23
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0934,
+     "life": 28
+    },
+    "HARD": {
+     "offset": 0.11,
+     "wear": 0.0861,
+     "life": 33
+    }
+   }
+  },
+  "baku": {
+   "laps": 51,
+   "lap": 108.89,
+   "fuel": 0.0667,
+   "pit": 21.1,
+   "safety_car": 0.62,
+   "tires": {
+    "SOFT": {
+     "offset": -0.181,
+     "wear": 0.0362,
+     "life": 28
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0318,
+     "life": 29
+    },
+    "HARD": {
+     "offset": 0.121,
+     "wear": 0.0301,
+     "life": 41
+    }
+   }
+  },
+  "catalunya": {
+   "laps": 66,
+   "lap": 84.01,
+   "fuel": 0.055,
+   "pit": 23.1,
+   "safety_car": 0.33,
+   "tires": {
+    "SOFT": {
+     "offset": -0.15,
+     "wear": 0.0717,
+     "life": 27
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0695,
+     "life": 31
+    },
+    "HARD": {
+     "offset": 0.093,
+     "wear": 0.0635,
+     "life": 38
+    }
+   }
+  },
+  "hungaroring": {
+   "laps": 70,
+   "lap": 86.28,
+   "fuel": 0.0511,
+   "pit": 21.1,
+   "safety_car": 0.19,
+   "tires": {
+    "SOFT": {
+     "offset": -0.144,
+     "wear": 0.0543,
+     "life": 32
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0537,
+     "life": 35
+    },
+    "HARD": {
+     "offset": 0.096,
+     "wear": 0.0481,
+     "life": 43
+    }
+   }
+  },
+  "imola": {
+   "laps": 63,
+   "lap": 82.04,
+   "fuel": 0.0472,
+   "pit": 27.8,
+   "safety_car": 0.47,
+   "tires": {
+    "SOFT": {
+     "offset": -0.137,
+     "wear": 0.0572,
+     "life": 30
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0453,
+     "life": 33
+    },
+    "HARD": {
+     "offset": 0.143,
+     "wear": 0.021,
+     "life": 43
+    }
+   }
+  },
+  "interlagos": {
+   "laps": 71,
+   "lap": 74.76,
+   "fuel": 0.0407,
+   "pit": 21.8,
+   "safety_car": 0.47,
+   "tires": {
+    "SOFT": {
+     "offset": -0.125,
+     "wear": 0.0633,
+     "life": 30
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0514,
+     "life": 38
+    },
+    "HARD": {
+     "offset": 0.083,
+     "wear": 0.0479,
+     "life": 38
+    }
+   }
+  },
+  "jeddah": {
+   "laps": 50,
+   "lap": 94.62,
+   "fuel": 0.0608,
+   "pit": 20.2,
+   "safety_car": 0.39,
+   "tires": {
+    "SOFT": {
+     "offset": -0.232,
+     "wear": 0.0543,
+     "life": 20
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0344,
+     "life": 30
+    },
+    "HARD": {
+     "offset": 0.105,
+     "wear": 0.0252,
+     "life": 40
+    }
+   }
+  },
+  "losail": {
+   "laps": 57,
+   "lap": 89.28,
+   "fuel": 0.0626,
+   "pit": 28.1,
+   "safety_car": 0.62,
+   "tires": {
+    "SOFT": {
+     "offset": -0.149,
+     "wear": 0.0839,
+     "life": 22
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0443,
+     "life": 29
+    },
+    "HARD": {
+     "offset": 0.099,
+     "wear": 0.0297,
+     "life": 32
+    }
+   }
+  },
+  "madring": {
+   "laps": 57,
+   "lap": 99.42,
+   "fuel": 0.0716,
+   "pit": 28.4,
+   "safety_car": 0.34,
+   "tires": {
+    "SOFT": {
+     "offset": -0.166,
+     "wear": 0.0622,
+     "life": 22
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0235,
+     "life": 22
+    },
+    "HARD": {
+     "offset": 0.11,
+     "wear": 0.011,
+     "life": 44
+    }
+   }
+  },
+  "marina_bay": {
+   "laps": 62,
+   "lap": 99.26,
+   "fuel": 0.0542,
+   "pit": 25.7,
+   "safety_car": 0.19,
+   "tires": {
+    "SOFT": {
+     "offset": -0.21,
+     "wear": 0.0518,
+     "life": 32
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0484,
+     "life": 36
+    },
+    "HARD": {
+     "offset": 0.11,
+     "wear": 0.0453,
+     "life": 43
+    }
+   }
+  },
+  "miami": {
+   "laps": 57,
+   "lap": 94.36,
+   "fuel": 0.0521,
+   "pit": 19.7,
+   "safety_car": 0.48,
+   "tires": {
+    "SOFT": {
+     "offset": -0.157,
+     "wear": 0.0379,
+     "life": 24
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.032,
+     "life": 32
+    },
+    "HARD": {
+     "offset": 0.105,
+     "wear": 0.032,
+     "life": 42
+    }
+   }
+  },
+  "monaco": {
+   "laps": 78,
+   "lap": 78.87,
+   "fuel": 0.0462,
+   "pit": 18.6,
+   "safety_car": 0.39,
+   "tires": {
+    "SOFT": {
+     "offset": -0.132,
+     "wear": 0.0503,
+     "life": 28
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0317,
+     "life": 52
+    },
+    "HARD": {
+     "offset": 0.192,
+     "wear": 0.0186,
+     "life": 68
+    }
+   }
+  },
+  "monza": {
+   "laps": 53,
+   "lap": 86.63,
+   "fuel": 0.0516,
+   "pit": 25.5,
+   "safety_car": 0.19,
+   "tires": {
+    "SOFT": {
+     "offset": -0.144,
+     "wear": 0.0472,
+     "life": 22
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0382,
+     "life": 31
+    },
+    "HARD": {
+     "offset": 0.096,
+     "wear": 0.0333,
+     "life": 45
+    }
+   }
+  },
+  "red_bull_ring": {
+   "laps": 71,
+   "lap": 72.94,
+   "fuel": 0.0387,
+   "pit": 21.1,
+   "safety_car": 0.19,
+   "tires": {
+    "SOFT": {
+     "offset": -0.122,
+     "wear": 0.0585,
+     "life": 25
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0579,
+     "life": 32
+    },
+    "HARD": {
+     "offset": 0.081,
+     "wear": 0.0487,
+     "life": 40
+    }
+   }
+  },
+  "rodriguez": {
+   "laps": 71,
+   "lap": 82.23,
+   "fuel": 0.044,
+   "pit": 23.0,
+   "safety_car": 0.48,
+   "tires": {
+    "SOFT": {
+     "offset": -0.162,
+     "wear": 0.047,
+     "life": 35
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0464,
+     "life": 38
+    },
+    "HARD": {
+     "offset": 0.114,
+     "wear": 0.0323,
+     "life": 48
+    }
+   }
+  },
+  "sepang": {
+   "laps": 55,
+   "lap": 103.54,
+   "fuel": 0.0679,
+   "pit": 26.8,
+   "safety_car": 0.84,
+   "tires": {
+    "SOFT": {
+     "offset": -0.177,
+     "wear": 0.0446,
+     "life": 33
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0403,
+     "life": 35
+    },
+    "HARD": {
+     "offset": 0.115,
+     "wear": 0.0367,
+     "life": 36
+    }
+   }
+  },
+  "shanghai": {
+   "laps": 56,
+   "lap": 98.13,
+   "fuel": 0.0627,
+   "pit": 22.9,
+   "safety_car": 0.72,
+   "tires": {
+    "SOFT": {
+     "offset": -0.164,
+     "wear": 0.0743,
+     "life": 21
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0702,
+     "life": 24
+    },
+    "HARD": {
+     "offset": 0.12,
+     "wear": 0.0389,
+     "life": 44
+    }
+   }
+  },
+  "silverstone": {
+   "laps": 52,
+   "lap": 95.92,
+   "fuel": 0.0585,
+   "pit": 23.7,
+   "safety_car": 0.67,
+   "tires": {
+    "SOFT": {
+     "offset": -0.16,
+     "wear": 0.0485,
+     "life": 24
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0468,
+     "life": 31
+    },
+    "HARD": {
+     "offset": 0.107,
+     "wear": 0.0403,
+     "life": 32
+    }
+   }
+  },
+  "spa": {
+   "laps": 44,
+   "lap": 112.03,
+   "fuel": 0.0754,
+   "pit": 19.3,
+   "safety_car": 0.48,
+   "tires": {
+    "SOFT": {
+     "offset": -0.311,
+     "wear": 0.0948,
+     "life": 21
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0537,
+     "life": 29
+    },
+    "HARD": {
+     "offset": 0.124,
+     "wear": 0.0501,
+     "life": 31
+    }
+   }
+  },
+  "suzuka": {
+   "laps": 53,
+   "lap": 96.05,
+   "fuel": 0.0687,
+   "pit": 23.0,
+   "safety_car": 0.48,
+   "tires": {
+    "SOFT": {
+     "offset": -0.25,
+     "wear": 0.1014,
+     "life": 20
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0586,
+     "life": 26
+    },
+    "HARD": {
+     "offset": 0.107,
+     "wear": 0.0521,
+     "life": 35
+    }
+   }
+  },
+  "vegas": {
+   "laps": 50,
+   "lap": 98.3,
+   "fuel": 0.0662,
+   "pit": 23.2,
+   "safety_car": 0.62,
+   "tires": {
+    "SOFT": {
+     "offset": -0.164,
+     "wear": 0.0506,
+     "life": 28
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0357,
+     "life": 30
+    },
+    "HARD": {
+     "offset": 0.109,
+     "wear": 0.0344,
+     "life": 34
+    }
+   }
+  },
+  "villeneuve": {
+   "laps": 68,
+   "lap": 77.26,
+   "fuel": 0.0426,
+   "pit": 20.5,
+   "safety_car": 0.39,
+   "tires": {
+    "SOFT": {
+     "offset": -0.129,
+     "wear": 0.0286,
+     "life": 34
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0251,
+     "life": 38
+    },
+    "HARD": {
+     "offset": 0.086,
+     "wear": 0.0151,
+     "life": 52
+    }
+   }
+  },
+  "yas_marina": {
+   "laps": 58,
+   "lap": 90.45,
+   "fuel": 0.0546,
+   "pit": 22.8,
+   "safety_car": 0.19,
+   "tires": {
+    "SOFT": {
+     "offset": -0.268,
+     "wear": 0.0749,
+     "life": 27
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0659,
+     "life": 28
+    },
+    "HARD": {
+     "offset": 0.101,
+     "wear": 0.046,
+     "life": 43
+    }
+   }
+  },
+  "zandvoort": {
+   "laps": 72,
+   "lap": 78.21,
+   "fuel": 0.0442,
+   "pit": 20.6,
+   "safety_car": 0.89,
+   "tires": {
+    "SOFT": {
+     "offset": -0.19,
+     "wear": 0.0567,
+     "life": 29
+    },
+    "MEDIUM": {
+     "offset": 0.0,
+     "wear": 0.0486,
+     "life": 34
+    },
+    "HARD": {
+     "offset": 0.087,
+     "wear": 0.0381,
+     "life": 47
+    }
+   }
+  }
+ }
+}

@@ -2,6 +2,7 @@
 
 import json
 import logging
+import mimetypes
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -14,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import auth, config, db, predictions, sync
+from . import auth, config, db, games, media, predictions, strategy, sync
 from .auth import UserError
 
 log = logging.getLogger("f1.app")
@@ -268,7 +269,11 @@ def status():
     problems = sum(len(json.loads(r["value"])) for r in db.rows(
         "SELECT value FROM meta WHERE key LIKE 'problems:%'"))
     updated = db.get_meta("last_sync")
-    return {"updated": int(updated) if updated else None, "problems": problems,
+    leader = db.row("""SELECT r.constructor_id AS team FROM standings s JOIN results r
+        ON r.driver_id = s.entity_id AND r.season = s.season WHERE s.kind='driver'
+        AND s.position = 1 ORDER BY s.season DESC, r.round DESC LIMIT 1""")
+    return {"media": media.manifest(), "leader_team": leader and leader["team"],
+            "updated": int(updated) if updated else None, "problems": problems,
             "seasons": _seasons(), "first_predicted": predictions.FIRST_PREDICTED_SEASON}
 
 
@@ -473,7 +478,9 @@ def _follow_ids(user_id):
 
 def _me(user_id):
     user = db.row("SELECT * FROM users WHERE id=?", (user_id,))
-    return {"user": {"name": user["name"], "email": user["email"],
+    team = db.row("""SELECT constructor_id AS team FROM results WHERE driver_id = ?
+                     ORDER BY season DESC, round DESC LIMIT 1""", (user["favorite_driver"],))
+    return {"user": {"name": user["name"], "email": user["email"], "team": team and team["team"],
                      "favorite": user["favorite_driver"], "follows": _follow_ids(user_id)}}
 
 
@@ -522,12 +529,6 @@ class Pick(BaseModel):
     p3: str
 
 
-def pick_points(pick, podium):
-    """10 for a driver in the exact place, 5 for a podium driver in another place."""
-    return sum(10 if podium[i] == d else 5 if d in podium else 0
-               for i, d in enumerate(pick))
-
-
 def _podiums(season):
     out = {}
     for r in db.rows("SELECT round, driver_id FROM results WHERE season=? AND kind='race' "
@@ -562,7 +563,7 @@ def picks(user=Depends(current_user)):
                      "WHERE season=? ORDER BY round DESC", (season,)):
         chosen = [p["p1"], p["p2"], p["p3"]]
         podium = podiums.get(p["round"])
-        score = pick_points(chosen, podium) if podium else None
+        score = games.pick_points(chosen, podium) if podium else None
         if score is not None:
             entry = board.setdefault(p["name"], {"name": p["name"], "points": 0, "races": 0})
             entry["points"] += score
@@ -575,7 +576,7 @@ def picks(user=Depends(current_user)):
     for rnd, podium in podiums.items():
         found = predictions.get(season, rnd)
         if found:
-            model["points"] += pick_points([d["driver"] for d in found["drivers"][:3]], podium)
+            model["points"] += games.pick_points([d["driver"] for d in found["drivers"][:3]], podium)
             model["races"] += 1
     ranked = sorted(board.values(), key=lambda b: (-b["points"], b["races"], b["name"].lower()))
     for b in ranked:
@@ -603,6 +604,109 @@ def save_pick(season: int, round_: int, body: Pick, user=Depends(signed_in)):
     return {"ok": True}
 
 
+# ------------------------------------------------------------------ strategy
+
+class Stop(BaseModel):
+    lap: int
+    tire: str
+
+
+class Plan(BaseModel):
+    start: str
+    stops: list[Stop]
+
+
+class QuickRace(BaseModel):
+    track: str
+    plan: Plan
+
+
+def _track_names():
+    return {r["circuit_id"]: r for r in db.rows(
+        "SELECT circuit_id, circuit_name, country, locality FROM races ORDER BY season")}
+
+
+def _plan(track, plan):
+    try:
+        return strategy.validate(track, plan.model_dump())
+    except ValueError as exc:
+        raise UserError(str(exc)) from None
+
+
+@app.get("/api/strategy")
+def strategy_home(user=Depends(current_user)):
+    names = _track_names()
+    tracks = [{"id": k, **t, "name": names[k]["circuit_name"], "country": names[k]["country"]}
+              for k, t in strategy.TRACKS.items() if k in names]
+    return {"tracks": sorted(tracks, key=lambda t: t["name"]),
+            "max_stops": strategy.MAX_STOPS, "cliff": strategy.CLIFF,
+            "based_on": {"laps": strategy.DATA["laps"], "races": strategy.DATA["races"]},
+            "daily": games.daily(user)}
+
+
+@app.post("/api/strategy/race")
+def quick_race(body: QuickRace, user=Depends(current_user)):
+    return games.quick_race(body.track, _plan(body.track, body.plan), user)
+
+
+@app.put("/api/strategy/daily")
+def enter_daily(body: Plan, user=Depends(signed_in)):
+    day = games.today()
+    track = games.daily_track(day)
+    games.enter_daily(user, day, track, _plan(track, body))
+    return {"ok": True}
+
+
+@app.get("/api/strategy/daily/{day}")
+def daily_replay(day: str):
+    return games.replay(day)
+
+
+# -------------------------------------------------------- rewind and leaderboards
+
+def _rewind_view(user):
+    day = games.today()
+    season, round_ = games.rewind_race(day)
+    names, teams = _driver_names(), _team_names()
+    entries = sorted(_results(season, round_, "race"), key=lambda r: (r["grid"] or 99))
+    race = _race(season, round_)
+    played = user and db.row("SELECT * FROM rewinds WHERE user_id=? AND day=?",
+                             (user["id"], day))
+    out = {"day": day, "closes": games.closes(day), "circuit_id": race["circuit_id"],
+           "grid": [{**r["driver"], "grid": r["grid"]} for r in entries
+                    if r["position_text"] != "W"], "played": None}
+    if played:
+        model = predictions.get(season, round_)["drivers"][:3]
+        team = {r["driver_id"]: r["constructor_id"] for r in entries}
+        out["played"] = {
+            "race": race, "points": played["points"], "model_points": played["model_points"],
+            "picks": [_driver_view(played[p], names, teams, team.get(played[p])) for p in ("p1", "p2", "p3")],
+            "podium": [r["driver"] for r in _results(season, round_, "race")[:3]],
+            "model": [_driver_view(d["driver"], names, teams, d["constructor"]) for d in model]}
+    return out
+
+
+@app.get("/api/rewind")
+def rewind(user=Depends(current_user)):
+    _result_season()
+    return _rewind_view(user)
+
+
+@app.put("/api/rewind")
+def play_rewind(body: Pick, user=Depends(signed_in)):
+    day = games.today()
+    season, round_ = games.rewind_race(day)
+    games.play_rewind(user, day, season, round_, [body.p1, body.p2, body.p3],
+                      {r["driver_id"] for r in _results(season, round_, "race")})
+    return _rewind_view(user)
+
+
+@app.get("/api/leaderboards")
+def leaderboards():
+    return {"month": games.today()[:7], "strategy": games.strategy_board(),
+            "rewind": games.rewind_board()}
+
+
 # ------------------------------------------------------------------- front end
 
 @app.get("/api/{path:path}")
@@ -610,6 +714,15 @@ def unknown_api(path: str):
     raise UserError("Not found.", 404)
 
 
+@app.get("/media/{kind}/{name}")
+def media_file(kind: str, name: str):
+    path = media.find(kind, name)
+    if not path:
+        return Response(status_code=404)
+    return FileResponse(path, media_type=media.TYPES[path.suffix.lower()])
+
+
+mimetypes.add_type("text/javascript", ".js")      # Windows settings can override this
 app.mount("/static", StaticFiles(directory=config.WEB_DIR), name="static")
 
 

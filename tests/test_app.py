@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src import app as web
-from src import auth, config, db, predictions, sync
+from src import auth, config, db, games, predictions, strategy, sync
 from src.ml.race_predictor import RacePredictor, finish_chances
 
 DRIVERS = [f"d{i}" for i in range(10)]
@@ -280,6 +280,7 @@ def test_follow_and_favorite(client):
 
 
 def test_pick_scoring():
+    from src import games as web
     podium = ["a", "b", "c"]
     assert web.pick_points(["a", "b", "c"], podium) == 30
     assert web.pick_points(["b", "a", "x"], podium) == 10
@@ -303,3 +304,129 @@ def test_picks_from_entry_to_leaderboard(client):
     d = client.get("/api/picks").json()
     assert d["mine"][0]["points"] == 15
     assert d["leaderboard"] == [{"name": "Ann", "points": 15, "races": 1, "rank": 1}]
+
+
+# -------------------------------------------------------------------- strategy
+
+PLAN = {"start": "MEDIUM", "stops": [{"lap": 25, "tire": "HARD"}]}
+
+
+@pytest.mark.parametrize("plan", [
+    {"start": "MEDIUM", "stops": []},
+    {"start": "MEDIUM", "stops": [{"lap": 20, "tire": "MEDIUM"}]},
+    {"start": "WET", "stops": [{"lap": 20, "tire": "HARD"}]},
+    {"start": "SOFT", "stops": [{"lap": 0, "tire": "HARD"}]},
+    {"start": "SOFT", "stops": [{"lap": 53, "tire": "HARD"}]},
+    {"start": "SOFT", "stops": [{"lap": 20, "tire": "HARD"}, {"lap": 20, "tire": "SOFT"}]},
+    {"start": "SOFT", "stops": [{"lap": n, "tire": "HARD"} for n in range(5, 10)]}])
+def test_illegal_plans_are_refused(client, plan):
+    assert client.post("/api/strategy/race", json={"track": "monza", "plan": plan}).status_code == 400
+
+
+def test_ai_plan_is_the_best_possible():
+    calm = {"wear": 1.0, "safety_cars": []}
+    best = strategy.run("spa", strategy.best_plan("spa"), calm)[-1]
+    rng = random.Random(3)
+    for _ in range(3000):
+        laps = sorted(rng.sample(range(1, strategy.TRACKS["spa"]["laps"]), rng.randint(1, 3)))
+        plan = {"start": rng.choice(strategy.TIRES),
+                "stops": [{"lap": n, "tire": rng.choice(strategy.TIRES)} for n in laps]}
+        if len({plan["start"], *(s["tire"] for s in plan["stops"])}) > 1:
+            assert strategy.run("spa", plan, calm)[-1] >= best - 1e-6
+
+
+def test_engine_basics():
+    calm = {"wear": 1.0, "safety_cars": []}
+    laps = strategy.run("monza", PLAN, calm)
+    assert len(laps) == strategy.TRACKS["monza"]["laps"] and laps == sorted(laps)
+    # Stopping under the safety car costs less than the same stop without one.
+    early = {"start": "MEDIUM", "stops": [{"lap": 10, "tire": "HARD"}]}
+    safety = {"wear": 1.0, "safety_cars": [(25, 4)]}
+    gain = lambda c: strategy.run("monza", early, c)[-1] - strategy.run("monza", PLAN, c)[-1]
+    assert gain(safety) > gain(calm)
+    for track in strategy.TRACKS:
+        assert strategy.draw_conditions(track, "x") == strategy.draw_conditions(track, "x")
+        for r in strategy.rivals(track):
+            assert strategy.validate(track, r["plan"]) == r["plan"]
+
+
+@pytest.fixture
+def playable(client, monkeypatch):
+    with db.connect() as con:
+        con.execute("UPDATE races SET circuit_id='monza'")
+    day = ["2026-06-10"]
+    monkeypatch.setattr(games, "today", lambda: day[0])
+    client.day = day
+    return client
+
+
+def test_quick_race_includes_other_fans(playable):
+    c, body = playable, {"track": "monza", "plan": PLAN}
+    assert c.post("/api/strategy/race", json=body).json()["cars"]      # guests may play
+    join(c, "Ann", "ann@example.com")
+    c.post("/api/strategy/race", json=body)
+    c.post("/api/logout")
+    join(c, "Bob", "bob@example.com")
+    cars = c.post("/api/strategy/race", json=body).json()["cars"]
+    names = [x["name"] for x in cars]
+    assert "Ann" in names and names.count("Bob") == 1 and any(x["ai"] for x in cars)
+    assert cars[0]["gap"] == 0 and [x["gap"] for x in cars] == sorted(x["gap"] for x in cars)
+    ann, bob = (next(x for x in cars if x["name"] == n) for n in ("Ann", "Bob"))
+    assert ann["rank"] == bob["rank"]                                  # same plan, same place
+
+
+def test_daily_race_is_secret_then_scored_once(playable):
+    c = playable
+    assert c.put("/api/strategy/daily", json=PLAN).status_code == 401
+    join(c)
+    assert c.put("/api/strategy/daily", json=PLAN).status_code == 200
+    d = c.get("/api/strategy").json()["daily"]
+    assert d["plan"] == PLAN and d["last"] is None and d["entries"] == 1
+    assert c.get("/api/strategy/daily/2026-06-10").status_code == 404  # not before it closes
+    c.day[0] = "2026-06-11"
+    first = c.get("/api/leaderboards").json()["strategy"]
+    assert c.get("/api/leaderboards").json()["strategy"] == first
+    assert any(r["name"] == "Ann" and r["points"] > 0 for r in first) and any(r["ai"] for r in first)
+    d = c.get("/api/strategy").json()["daily"]
+    assert d["plan"] is None and d["last"]["mine"]["name"] == "Ann"
+    assert "user_id" not in json.dumps(d)
+    replay = c.get("/api/strategy/daily/2026-06-10").json()
+    assert [x["rank"] for x in replay["cars"]] == [x["rank"] for x in d["last"]["top"]]
+    assert c.post("/api/delete-account", json={"password": "correct horse"}).status_code == 200
+    assert all(r["ai"] for r in c.get("/api/leaderboards").json()["strategy"])
+
+
+# ---------------------------------------------------------------------- rewind
+
+def test_rewind_hides_the_answer_until_played(playable):
+    c = playable
+    before = c.get("/api/rewind").json()
+    assert before["played"] is None and not {"race", "season", "name", "podium"} & before.keys()
+    pick = dict(zip(("p1", "p2", "p3"), [d["id"] for d in before["grid"][:3]]))
+    assert c.put("/api/rewind", json=pick).status_code == 401
+    join(c)
+    assert c.put("/api/rewind", json={**pick, "p1": pick["p2"]}).status_code == 400
+    assert c.put("/api/rewind", json={**pick, "p1": "zz"}).status_code == 400
+    played = c.put("/api/rewind", json=pick).json()["played"]
+    assert played["race"]["name"] and len(played["podium"]) == 3
+    assert played["points"] == games.pick_points(list(pick.values()), [d["id"] for d in played["podium"]])
+    assert c.put("/api/rewind", json=pick).status_code == 409          # one try a day
+    board = c.get("/api/leaderboards").json()["rewind"]
+    assert [r["name"] for r in board] == ["Ann"]                       # model score still hidden
+    c.day[0] = "2026-06-11"
+    assert {r["name"] for r in c.get("/api/leaderboards").json()["rewind"]} == {"Ann", "AI model"}
+
+
+# ----------------------------------------------------------------------- media
+
+def test_media_folder(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "MEDIA_DIR", tmp_path / "media")
+    assert client.get("/api/status").json()["media"]["drivers"] == {}
+    (tmp_path / "media" / "drivers").mkdir(parents=True)
+    for name in ("Driver1.JPG", "test-driver2.png", "d3.webp", "notes.txt"):
+        (tmp_path / "media" / "drivers" / name).write_bytes(b"x")
+    found = client.get("/api/status").json()["media"]["drivers"]
+    assert set(found) == {"d1", "d2", "d3"}
+    assert client.get(found["d1"]).headers["content-type"] == "image/jpeg"
+    for path in ("/media/drivers/notes.txt", "/media/drivers/..%2F..%2Ftest.db", "/media/x/y.png"):
+        assert client.get(path).status_code == 404

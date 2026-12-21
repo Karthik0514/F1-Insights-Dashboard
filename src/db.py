@@ -54,6 +54,28 @@ CREATE TABLE IF NOT EXISTS picks (
     season INTEGER, round INTEGER, p1 TEXT NOT NULL, p2 TEXT NOT NULL,
     p3 TEXT NOT NULL, updated_at INTEGER NOT NULL,
     PRIMARY KEY (user_id, season, round));
+
+CREATE TABLE IF NOT EXISTS strategy_plans (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    track TEXT NOT NULL, plan TEXT NOT NULL, updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, track));
+CREATE TABLE IF NOT EXISTS daily_entries (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    day TEXT NOT NULL, track TEXT NOT NULL, plan TEXT NOT NULL,
+    PRIMARY KEY (user_id, day));
+CREATE TABLE IF NOT EXISTS daily_races (
+    day TEXT PRIMARY KEY, track TEXT NOT NULL, conditions TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS daily_results (
+    day TEXT NOT NULL REFERENCES daily_races(day), rank INTEGER NOT NULL,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE, ai TEXT,
+    plan TEXT NOT NULL, gap REAL NOT NULL, points INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS daily_results_day ON daily_results (day, rank);
+CREATE TABLE IF NOT EXISTS rewinds (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    day TEXT NOT NULL, season INTEGER NOT NULL, round INTEGER NOT NULL,
+    p1 TEXT NOT NULL, p2 TEXT NOT NULL, p3 TEXT NOT NULL,
+    points INTEGER NOT NULL, model_points INTEGER NOT NULL,
+    PRIMARY KEY (user_id, day));
 """
 
 

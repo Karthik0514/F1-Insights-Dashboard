@@ -9,7 +9,7 @@ export const html = (parts, ...values) =>
   new Safe(parts.reduce((out, part, i) => out + put(values[i - 1]) + part));
 
 export const $ = (selector) => document.querySelector(selector);
-export const state = { me: null, status: { seasons: [], updated: null, problems: 0 } };
+export const state = { me: null, tracks: {}, status: { seasons: [], updated: null, problems: 0, media: { drivers: {}, circuits: {}, scenes: {}, credits: "" } } };
 
 export async function api(path, method = "GET", body) {
   let response;
@@ -31,7 +31,7 @@ export async function api(path, method = "GET", body) {
 }
 
 // --------------------------------------------------------------- formatting
-const TEAM = {
+export const TEAM = {
   mercedes: "#00c2ab", ferrari: "#e2002b", mclaren: "#ff8000", red_bull: "#3266c4",
   rb: "#6d92ff", alphatauri: "#4a6b8f", alpine: "#ff6fb5", aston_martin: "#1f8a6d",
   williams: "#3f8efc", haas: "#a3a8ad", audi: "#c0392b", sauber: "#38c942",
@@ -62,6 +62,24 @@ export function until(iso) {
 }
 
 // --------------------------------------------------------------- components
+export const arrow = html`<svg class="go" viewBox="0 0 18 12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M0 6h16M11 1l5 5-5 5"/></svg>`;
+export const joinActions = html`<div class="actions"><a class="btn primary" href="/signup">Sign up${arrow}</a><a class="btn" href="/login">Log in</a></div>`;
+
+// The driver's photo from the media folder, or their race number.
+export const face = (d, digits = true) => {
+  const photo = state.status.media.drivers[d.id];
+  return photo ? html`<img class="face" src="${photo}" alt="" loading="lazy" draggable="false">`
+    : digits && d.number ? html`<span class="digits" aria-hidden="true">${d.number}</span>` : "";
+};
+export const media = (src, cls = "") => /\.(mp4|webm)$/i.test(src)
+  ? html`<video class="${cls}" src="${src}" autoplay muted loop playsinline></video>`
+  : html`<img class="${cls}" src="${src}" alt="">`;
+
+// Track outline. kind: "draw" traces it once, "loop" sends a light around it.
+export const trackMap = (id, kind = "", extra = "") => {
+  const t = state.tracks[id];
+  return t ? html`<svg class="map ${kind}" viewBox="-5 -5 ${t.w + 10} ${t.h + 10}" aria-hidden="true"><path class="road" d="${t.d}"/>${kind !== "" && html`<path class="lap" d="${t.d}" pathLength="1"/>`}${extra}</svg>` : "";
+};
 export const driver = (d, sub = true) => html`<div class="driver" style="${teamStyle(d.team_id)}"><span>
   <a href="/driver/${d.id}"><span class="first">${d.first} </span>${d.last}</a>${sub && d.team ? html`<small>${d.team}</small>` : ""}</span></div>`;
 const team = (t) => html`<div class="driver" style="${teamStyle(t.team_id)}"><span><strong>${t.team}</strong></span></div>`;
@@ -121,7 +139,7 @@ export const resultTable = (rows) => html`<div class="panel scroll"><table><thea
 const chartWidth = () => innerWidth <= 560 ? 360 : 760;
 
 // series: [{name, short, color, values}]; a null value leaves a gap.
-export function lineChart({ series, labels, titles, min, max, invert, format, label, ticks }) {
+export function lineChart({ series, labels, titles, min, max, invert, format, label, ticks, dots = true, still = false }) {
   const W = chartWidth(), H = W < 500 ? 230 : 280, L = 44, R = series.length > 1 ? 64 : 16, T = 12, B = 28;
   const x = (i) => L + (labels.length < 2 ? 0 : i * (W - L - R) / (labels.length - 1));
   const y = (v) => { const t = (v - min) / (max - min || 1); return T + (invert ? t : 1 - t) * (H - T - B); };
@@ -132,8 +150,8 @@ export function lineChart({ series, labels, titles, min, max, invert, format, la
       if (v != null) d += `${pen ? "L" : "M"}${x(i).toFixed(1)} ${y(v).toFixed(1)}`;
       pen = v != null;
     });
-    return html`<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-      ${series.length === 1 && s.values.map((v, i) => v != null && html`<circle cx="${x(i)}" cy="${y(v)}" r="4.5" fill="${s.color}" stroke="var(--surface)" stroke-width="2"/>`)}`;
+    return html`<path class="${still ? "" : "line"}" pathLength="1" d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+      ${series.length === 1 && dots && s.values.map((v, i) => v != null && html`<circle cx="${x(i)}" cy="${y(v)}" r="4.5" fill="${s.color}" stroke="var(--surface)" stroke-width="2"/>`)}`;
   });
   // Push end labels apart so that they never overlap.
   const ends = series.length > 1 ? series.map((s) => ({ s, y: y(s.values.at(-1)) })).sort((a, b) => a.y - b.y) : [];
