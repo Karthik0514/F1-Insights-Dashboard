@@ -1,33 +1,25 @@
 # Python
 __pycache__/
 *.py[cod]
-*.egg-info/
-dist/
-build/
-
-# Virtual environments
-venv/
+.pytest_cache/
 .venv/
-env/
+venv/
 
-# Jupyter
-.ipynb_checkpoints/
+# Databases hold user accounts and must never be committed
+/data/
+*.db
+*.db-wal
+*.db-shm
 
-# Streamlit
+# Secrets and caches
+.env
 .streamlit/secrets.toml
-
-# Data cache
-data/cache/
+streamlit/data/
 *.pkl
 *.joblib
 
-# Environment variables
-.env
-
-# IDE
+# Editors and OS
 .vscode/
 .idea/
-
-# OS files
 .DS_Store
 Thumbs.db

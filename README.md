@@ -1,201 +1,73 @@
-# 🏎️ F1 Insights Dashboard
+# F1 Insights
 
-A Formula 1 analytics and race intelligence platform built with Python. This project brings together race data collection, telemetry analysis, driver and team performance comparisons, machine learning predictions, and race strategy simulations in an interactive Streamlit dashboard.
+A web app with Formula 1 results, standings, driver pages and race predictions.
+People can sign up, follow drivers, pick a favorite, play podium picks and try out
+their own starting grid.
 
-## 🚀 Overview
+## Run it
 
-F1 Insights Dashboard is designed to explore Formula 1 racing data and gain insights into driver performance, race strategies, lap times, and team competitiveness.
+    python -m venv .venv
+    .venv\Scripts\python -m pip install -r requirements.txt
+    .venv\Scripts\python -m src
 
-The application uses FastF1 data, data analytics, machine learning techniques, and interactive visualizations to make Formula 1 data easier to explore and understand.
+Then open http://127.0.0.1:8000. The first start downloads every season since 2021,
+which takes about five minutes. The current season shows up within the first minute
+and predictions appear at the end. After that the app updates itself in the background:
+twice a day, and every 15 minutes while a qualifying or race result is due.
 
-## ✨ Features
-
-### 1. Telemetry Analysis
-- Compare telemetry data between Formula 1 drivers.
-- Analyze speed, throttle, braking, and gear usage.
-- Examine driver telemetry throughout a lap.
-- Calculate sector times and fastest laps.
-
-### 2. Driver & Team Performance Analytics
-- Compare driver lap times and race pace.
-- Analyze team performance.
-- Examine tyre compound performance.
-- Calculate driver consistency metrics.
-- Generate statistical comparisons and correlation analysis.
-
-### 3. Machine Learning Predictions
-- Race outcome prediction using a Gradient Boosting model.
-- Lap time prediction using Random Forest regression.
-- Feature engineering and preprocessing of racing data.
-- Model evaluation using performance metrics.
-
-### 4. Race Strategy Simulation
-- Simulate different race strategies.
-- Compare tyre compound choices.
-- Model tyre degradation and fuel effects.
-- Simulate pit stops and race pace.
-- Optimize tyre stint allocations using linear programming.
-
-### 5. Interactive Dashboard
-- Built using Streamlit.
-- Interactive Plotly visualizations.
-- Season, Grand Prix, and session selection.
-- Driver performance analysis and race reports.
-
-## 🛠️ Tech Stack
-
-| Technology | Purpose |
+| Command | What it does |
 |---|---|
-| Python | Core programming language |
-| Streamlit | Interactive web dashboard |
-| FastF1 | Formula 1 data and telemetry |
-| Pandas | Data processing and manipulation |
-| NumPy | Numerical computations |
-| Scikit-learn | Machine learning |
-| Plotly | Interactive visualizations |
-| Matplotlib & Seaborn | Data visualization |
-| SciPy | Scientific computing |
-| PuLP | Optimization and strategy modeling |
-| Requests | API communication |
-| PyYAML | Configuration management |
+| `python -m src` | Run the app |
+| `python -m src sync` | Download everything again now |
+| `python -m src check` | List any differences between results and official standings |
+| `python -m pytest` | Run the tests (install `requirements-dev.txt` first) |
 
-## 📁 Project Structure
+## Where things are
 
-```text
-F1/
-│
-├── config/
-│   └── config.yaml
-│
-├── data/
-│
-├── docs/
-│
-├── notebooks/
-│
-├── src/
-│   ├── analytics/
-│   │   ├── performance_comparator.py
-│   │   ├── statistical_analysis.py
-│   │   └── telemetry_analyzer.py
-│   │
-│   ├── data/
-│   │   ├── cache_manager.py
-│   │   ├── data_collector.py
-│   │   └── data_processor.py
-│   │
-│   ├── ml/
-│   │   ├── lap_time_model.py
-│   │   ├── race_predictor.py
-│   │   └── strategy_optimizer.py
-│   │
-│   ├── simulation/
-│   │   ├── fantasy_optimizer.py
-│   │   ├── lap_simulator.py
-│   │   └── race_strategy.py
-│   │
-│   ├── visualization/
-│   │   ├── interactive_charts.py
-│   │   ├── race_plots.py
-│   │   └── telemetry_plots.py
-│   │
-│   ├── web_app/
-│   │   ├── components/
-│   │   ├── pages/
-│   │   └── app.py
-│   │
-│   └── main.py
-│
-├── tests/
-├── requirements.txt
-├── setup.py
-└── README.md
-```
+| File | Purpose |
+|---|---|
+| `src/ml/race_predictor.py` | The prediction model |
+| `src/predictions.py` | Predicts each race from earlier races only, and keeps score |
+| `src/sync.py` | Downloads and checks data from the Jolpica F1 API |
+| `src/auth.py` | Accounts, sessions and password recovery |
+| `src/app.py` | Web server and API |
+| `src/web/` | The pages people see |
+| `data/app.db` | All data, **including user accounts**. Back this up. |
 
-## ⚙️ Installation & Setup
+## How good are the predictions?
 
-### Prerequisites
-- Python 3.8 or higher
-- Git
-- Visual Studio Code (recommended)
+Tested on the 71 races from 2024 to 2026, each predicted only from earlier races:
 
-### 1. Clone the repository
+| | Model | Everyone finishes where they start |
+|---|---|---|
+| Winner picked | 57.7% | 59.2% |
+| Podium drivers found | 67.6% | 67.1% |
+| Average miss per driver | 3.09 places | 3.18 places |
 
-```bash
-git clone https://github.com/YOUR-USERNAME/f1-insights-dashboard.git
-```
+The model design was chosen by comparing options on these same races, so expect
+slightly weaker results on new ones.
 
-### 2. Navigate into the project
+## Before putting it online
 
-```bash
-cd f1-insights-dashboard
-```
+1. Serve it over HTTPS behind a reverse proxy, and set `F1_SECURE_COOKIES=1`.
+   Keep the original `Host` header, or logins will be refused. Set
+   `FORWARDED_ALLOW_IPS` to the proxy's address so login limits apply per visitor.
+2. Run a single process. The updater and login limits live inside it.
+3. Back up `data/app.db`.
+4. The F1 data is licensed for **non-commercial use** (CC BY-NC-SA 4.0). To charge
+   money or run ads, get permission first: admin@jolpi.ca. The app is free for F1 fans.
+5. "F1" is a trademark. Get advice on the name before a public launch.
 
-### 3. Create a virtual environment
+Other settings: `F1_HOST`, `F1_PORT`, `F1_DB_PATH`, `F1_FIRST_SEASON`.
 
-```bash
-python -m venv venv
-```
+## Earlier version
 
-Activate it:
+`streamlit/` holds the original Streamlit dashboard, with telemetry, strategy and
+fantasy tools. It is separate from this app and has its own README and requirements.
 
-**Windows:**
-```bash
-venv\Scripts\activate
-```
+## License
 
-**macOS / Linux:**
-```bash
-source venv/bin/activate
-```
-
-### 4. Install dependencies
-
-```bash
-pip install -r requirements.txt
-```
-
-### 5. Run the dashboard
-
-```bash
-streamlit run src/main.py
-```
-
-Note: The application entry point may require a small initialization fix before this command works; see the application setup in the source code.
-
-## 📊 Data Sources
-
-- **FastF1:** Formula 1 session data, lap times, telemetry, and event schedules.
-- **Ergast API:** Historical Formula 1 race schedule fallback.
-- **Custom simulation models:** Simulated lap times, race strategies, and performance scenarios.
-
-The application may require an internet connection to retrieve racing data. FastF1 also uses local caching to reduce repeated downloads.
-
-## 🧠 Project Goals
-
-- Explore and analyze Formula 1 racing data.
-- Understand differences in driver and team performance.
-- Apply machine learning to motorsport analytics.
-- Experiment with tyre strategies and pit stop optimization.
-- Build an interactive platform for data-driven racing insights.
-
-## 🔮 Future Improvements
-
-- Expand race outcome prediction and model validation.
-- Develop more detailed weather-aware race simulations.
-- Add additional interactive telemetry comparisons.
-- Improve strategy optimization with more realistic race constraints.
-- Expand automated report generation.
-- Add comprehensive unit and integration tests.
-
-## ⚠️ Disclaimer
-
-This is an independent Formula 1 analytics and simulation project. Predictions and simulated race results are experimental and should not be interpreted as official Formula 1 results or professional race strategy recommendations.
-
-## 👨‍💻 Author
-
-Developed as a Python-based Formula 1 data analytics and machine learning project.
-
----
-
-⭐ If you find this project interesting, feel free to star the repository!
+The code is MIT licensed (see `LICENSE`). Race data is from
+[Jolpica F1](https://github.com/jolpica/jolpica-f1) under CC BY-NC-SA 4.0, and the
+Archivo font is under the SIL Open Font License. This is an unofficial fan project,
+not associated with Formula 1.
