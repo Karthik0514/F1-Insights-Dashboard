@@ -272,3 +272,57 @@ def test_race_control_messages_are_understood():
 
 def test_ratings_need_enough_races(raced):
     assert replay.ratings() == {}
+
+
+@pytest.fixture
+def rained(client, monkeypatch):  # noqa: F811
+    """Race 12 of 2024 with rain from lap 10 to 25. The even cars took intermediates."""
+    track = next(iter(strategy.TRACKS))
+    with db.connect() as con:
+        con.execute("UPDATE races SET circuit_id=?", (track,))
+        order = [r["driver_id"] for r in con.execute(
+            "SELECT driver_id FROM results WHERE season=2024 AND round=12 ORDER BY position")]
+        con.execute("INSERT INTO lap_sessions VALUES (1, 2024, 12, 'Race', 1)")
+        for i, d in enumerate(order):
+            smart = i % 2 == 0
+            laps = [90 + i * 0.1 + (12 if 10 <= n <= 25 and not smart else 3 if 10 <= n <= 25 else 0)
+                    for n in range(1, LAPS + 1)]
+            if smart:
+                pits = [{"lap": 9, "lane": 22, "still": 2.5}, {"lap": 26, "lane": 22, "still": 2.5}]
+                stints = [{"tire": "MEDIUM", "from": 1, "to": 9, "age": 0},
+                          {"tire": "INTERMEDIATE", "from": 10, "to": 26, "age": 0},
+                          {"tire": "HARD", "from": 27, "to": LAPS, "age": 0}]
+            else:
+                pits = [{"lap": 20, "lane": 22, "still": 2.5}]
+                stints = [{"tire": "MEDIUM", "from": 1, "to": 20, "age": 0},
+                          {"tire": "HARD", "from": 21, "to": LAPS, "age": 0}]
+            for p in pits:
+                laps[p["lap"] - 1] += 20
+            con.execute("INSERT INTO race_laps VALUES (2024, 12, ?, ?)",
+                        (d, json.dumps({"laps": laps, "pits": pits, "stints": stints})))
+    openf1.store_events((2024, 12), [])
+    client.order = order
+    return client
+
+
+def test_what_if_works_in_the_rain(rained):
+    info = rained.get("/api/whatif/2024/12").json()
+    assert info["problem"] is None and "INTERMEDIATE" in info["choices"]
+    assert min(info["rain"][12:24]) > 5 and max(info["rain"][30:]) < 0
+    slick = [d for d in info["drivers"] if d["plan"]["stops"][0]["tire"] == "HARD"][-1]
+    real = ask(rained, "whatif", slick["id"], slick["plan"])
+    assert real["place"] == real["actual"] and real["wet"]
+    # The best call with hindsight goes to intermediates while it rains.
+    assert "INTERMEDIATE" in {s["tire"] for s in real["best"]["plan"]["stops"]}
+    better = ask(rained, "whatif", slick["id"], {"start": "MEDIUM", "stops": [
+        {"lap": 9, "tire": "INTERMEDIATE"}, {"lap": 26, "tire": "HARD"}]})
+    assert better["place"] < real["actual"] and better["seconds"] < 0
+
+
+def test_rain_tires_lift_the_two_dry_tires_rule(rained):
+    driver = rained.order[1]
+    ask(rained, "whatif", driver, {"start": "MEDIUM", "stops": [
+        {"lap": 9, "tire": "INTERMEDIATE"}, {"lap": 26, "tire": "MEDIUM"}]})
+    r = rained.post("/api/whatif/2024/12", json={"driver": driver, "plan": {
+        "start": "MEDIUM", "stops": [{"lap": 20, "tire": "MEDIUM"}]}})
+    assert r.status_code == 400 and "two different dry tires" in r.text

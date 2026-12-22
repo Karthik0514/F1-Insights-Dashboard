@@ -246,7 +246,18 @@ export const ready = () => { if ($("#tower") && $("#scrub")) { show.lap = -1; dr
 
 // --------------------------------------------------------------------- what if
 const lab = { data: null, who: null, rival: null, tried: null, duel: null };
-const planText = (p) => `${p.start.toLowerCase()}${p.stops.map((s) => `, lap ${s.lap} ${s.tire.toLowerCase()}`).join("")}`;
+const tireWord = (t) => t === "WET" ? "full wet" : t.toLowerCase();
+const planText = (p) => `${tireWord(p.start)}${p.stops.map((s) => `, lap ${s.lap} ${tireWord(s.tire)}`).join("")}`;
+
+// In a wet race: how much faster intermediates were than slicks on each lap.
+function rainChart(gained) {
+  const high = Math.max(2, ...gained), low = Math.min(-2, ...gained);
+  const step = [2, 5, 10, 20].find((x) => (high - low) / x <= 5) || 50, min = Math.floor(low / step) * step, max = Math.ceil(high / step) * step;
+  const say = (v) => Math.abs(v) < 0.5 ? "about even" : v > 0 ? `intermediates ${v.toFixed(1)} s faster` : `slicks ${(-v).toFixed(1)} s faster`;
+  return html`<section class="section"><h2>How wet it was</h2><p>It rained in this race, so you can choose intermediates and full wets too. Above zero, intermediates were the faster tire on that lap. Once a car uses rain tires, the rule that it must use two different dry tires no longer applies.</p>
+    <div class="panel">${lineChart({ still: true, dots: false, series: [{ name: "Intermediates against slicks", short: "Inters", color: "var(--s1)", values: gained }], labels: gained.map((_, i) => i + 1), titles: gained.map((_, i) => `Lap ${i + 1}`), min, max, ticks: Array.from({ length: Math.round((max - min) / step) + 1 }, (_, i) => min + i * step), format: say, label: "Seconds per lap that intermediates gained on slick tires, lap by lap. Above zero, intermediates were faster." })}</div>
+    <p class="muted small">Measured from this race's own lap times wherever cars on both kinds of tire were running, allowing for each driver's usual pace. Where everyone was on the same kind, the other is assumed to have been clearly slower. Rain races are less predictable, so the ranges below are wider.</p></section>`;
+}
 const spread = (o) => o.from === o.to ? `P${o.place}` : `P${o.from} to P${o.to}`;
 const seconds = (s) => Math.abs(s) < 0.05 ? "about the same time" : `about ${Math.abs(s).toFixed(1)} s ${s < 0 ? "faster" : "slower"}`;
 
@@ -266,12 +277,13 @@ export async function whatIf([s, r], query) {
   lab.rival = d.drivers[at ? at - 1 : 1]?.id;
   lab.tried = lab.who.plan;
   if (lab.rival) await loadDuel();
-  loadEditor({ laps: d.laps, tires: d.tires, pit: d.pit }, lab.who.plan, () => $("#lab") && ($("#lab").innerHTML = put(workbench())));
+  loadEditor({ laps: d.laps, tires: d.tires, pit: d.pit, choices: d.choices }, lab.who.plan, () => $("#lab") && ($("#lab").innerHTML = put(workbench())));
   return html`${top}<div class="stack"><div class="setup"><aside class="section">${trackMap(race.circuit_id, "loop")}
       <label>Driver<select data-query="driver">${d.drivers.map((x) => html`<option value="${x.id}" ${x === lab.who ? "selected" : ""}>P${x.place} ${x.driver.first} ${x.driver.last}</option>`)}</select></label>
       <div>${driver(lab.who.driver)}</div><dl class="facts"><div><dt>Really finished</dt><dd>P${lab.who.place}</dd></div><div><dt>Started</dt><dd>${lab.who.grid ? `P${lab.who.grid}` : "Pit lane"}</dd></div></dl>
       <p class="muted small">Real strategy: ${planText(lab.who.plan)}.${d.slow.length ? ` The field was slowed on ${d.slow.length === 1 ? "lap" : "laps"} ${d.slow.join(", ")}, when a stop costs about a third less.` : " There was no safety car."}</p></aside>
       <div class="section" style="gap:22px" id="lab">${workbench()}</div></div>
+    ${d.rain && rainChart(d.rain)}
     <div id="answer" aria-live="polite"></div>
     ${lab.rival && html`<section class="section" id="duel">${duelView()}</section>`}
     <section class="section"><h2>How far to trust this</h2><p>The other cars keep their real race times. Your change is priced with tire wear and pit times fitted to real laps, then scaled to what strategy has really been worth between teammates, which is about two thirds of the paper value. Traffic, team orders and rivals reacting are not simulated, so we show a likely range.</p>
@@ -304,7 +316,7 @@ export async function tryPlan() {
   $("#answer").innerHTML = put(html`<section class="panel feature answer" style="${teamStyle(d.team_id)}"><p class="muted">${d.last} on ${planText(a.plan)}</p>
     <div class="swap"><div><span class="muted small">Really</span><b>P${a.actual}</b></div>${arrow}<div><span class="muted small">Most likely</span><b>P${a.place}</b></div></div>
     <p>${gain > 0 ? `${plural(gain, "place")} better` : gain < 0 ? `${plural(-gain, "place")} worse` : "No change in place"}, ${seconds(a.seconds)}. Likely range: ${spread(a)}. ${a.actual !== 1 && a.win >= 0.05 ? `It wins the race in ${Math.round(a.win * 100)}% of our runs.` : ""}</p>
-    ${isBest ? html`<p class="muted">This is the best call with hindsight, knowing when the safety cars came.</p>` : a.best.seconds < -0.05 && html`<p class="muted">Best call with hindsight: ${planText(a.best.plan)}, ${seconds(a.best.seconds)} than the real strategy, ${spread(a.best)}.</p><div class="actions"><button class="btn slim" data-act="best-plan">Try the best call</button></div>`}</section>
+    ${isBest ? html`<p class="muted">This is the best call with hindsight, knowing when the safety cars${a.wet ? " and the rain" : ""} came.</p>` : a.best.seconds < -0.05 && html`<p class="muted">Best call with hindsight: ${planText(a.best.plan)}, ${seconds(a.best.seconds)} than the real strategy, ${spread(a.best)}.</p><div class="actions"><button class="btn slim" data-act="best-plan">Try the best call</button></div>`}</section>
     ${rivalTable(a)}`);
   $("#answer").scrollIntoView({ block: "start", behavior: still.matches ? "auto" : "smooth" });
 }

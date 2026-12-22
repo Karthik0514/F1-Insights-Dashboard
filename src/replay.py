@@ -4,6 +4,7 @@ import random
 import re
 from collections import defaultdict
 from functools import lru_cache
+from typing import NamedTuple
 
 import numpy as np
 from scipy.stats import rankdata
@@ -15,6 +16,23 @@ from . import config, db, insights, strategy
 # unexplained difference, in seconds, for a completely different strategy. See the README.
 REAL_SHARE, SHARE_ERROR, NOISE = 0.68, 0.12, 14.0
 LONGEST = 1.25              # stints this much beyond a tire's normal life have no evidence
+
+# Rain. How much faster intermediates were than slicks is measured lap by lap from the
+# race itself, wherever both were running. Where only one kind ran, the other is assumed
+# to have been clearly worse, by at least these shares of a normal lap.
+RAIN_TIRES = ("INTERMEDIATE", "WET")
+DRY_PENALTY = 0.06          # intermediates on a dry track
+WET_PENALTY = 0.08          # slicks on a track where everyone chose rain tires
+FULL_WETS = 0.03            # full wets against intermediates, where nobody ran both
+RAIN_WEAR = 0.05            # seconds per lap of age on rain tires (rough)
+RAIN_NOISE = 1.5            # rain races are less predictable
+
+
+class Conditions(NamedTuple):
+    """What the track was like on each lap, so that any plan can be priced."""
+    slow: frozenset         # laps behind the safety car or virtual safety car
+    rain: tuple = None      # per lap from lap 1: seconds intermediates gained on slicks
+    wets: tuple = None      # per lap: seconds full wets gained on intermediates
 
 
 def _results(season, round_):
@@ -224,40 +242,141 @@ def _problem(data, track):
         return "There is no lap data for this race. It starts in 2023."
     if track not in strategy.TRACKS:
         return "We do not have tire figures for this track."
-    if data["wet"]:
-        return "It rained in this race, and our tire figures only cover dry tires."
     if any(e["kind"] == "RED" for e in data["events"]):
         return "This race was stopped by a red flag, which gave everyone free tire changes."
     return None
 
 
 def _slow_laps(data):
-    return frozenset(n for n, t in data["middle"].items() if n > 1 and t > 1.15 * data["lap"])
+    """Laps behind the safety car. In the rain every lap is slow, so race control's
+    messages decide instead of lap times."""
+    if not data["wet"]:
+        return frozenset(n for n, t in data["middle"].items()
+                         if n > 1 and t > 1.15 * data["lap"])
+    slow, since = set(), None
+    for e in sorted((e for e in data["events"] if e["kind"] in ("SC", "VSC")),
+                    key=lambda e: e["lap"]):
+        if e["on"] and since is None:
+            since = e["lap"]
+        elif not e["on"] and since is not None:
+            slow.update(range(since, e["lap"] + 1))
+            since = None
+    if since is not None:
+        slow.update(range(since, data["laps"] + 1))
+    return frozenset(slow)
 
 
-def _stop_cost(track, lap, slow):
-    cheap = lap in slow or lap + 1 in slow
+def _tires(data):
+    return strategy.TIRES + (RAIN_TIRES if data["wet"] else ())
+
+
+def _by_kind(data, n):
+    """Clean lap times on lap n by kind of tire: slicks, intermediates, full wets.
+
+    Each time is adjusted for the driver's usual pace, so that a few slow cars trying
+    rain tires first do not make the tires look slow.
+    """
+    out = {"DRY": [], "INTERMEDIATE": [], "WET": []}
+    for driver, car in data["cars"].items():
+        if n > len(car["laps"]) or not car["laps"][n - 1]:
+            continue
+        stops = {p["lap"] for p in car["pits"]}
+        if n in stops or n - 1 in stops:            # in and out laps
+            continue
+        stint = next((x for x in car["stints"] if x["from"] <= n <= x["to"]), None)
+        if stint:
+            kind = stint["tire"] if stint["tire"] in RAIN_TIRES else "DRY"
+            out[kind].append(car["laps"][n - 1] / (1 + data["pace"].get(driver, 0) / 100))
+    return out
+
+
+def _measured(gained, floor, ceiling):
+    """Fill the laps nobody measured from the nearest measured lap, kept between the limits."""
+    known = [n for n, g in enumerate(gained) if g is not None]
+    if not known:
+        return [None] * len(gained)
+    smooth = [float(np.median([gained[m] for m in known if abs(m - n) <= 1])) if gained[n] is not None
+              else None for n in range(len(gained))]
+    return [min(ceiling, max(floor, smooth[n] if smooth[n] is not None
+                             else smooth[min(known, key=lambda m: abs(m - n))]))
+            for n in range(len(gained))]
+
+
+def _conditions(data):
+    """Safety car laps, and in a wet race how much rain tires gained on each lap."""
+    slow = _slow_laps(data)
+    if not data["wet"]:
+        return Conditions(slow)
+    lap, rain, wets = data["lap"], [], []
+    for n in range(1, data["laps"] + 1):
+        kinds = _by_kind(data, n)
+        dry, inter, wet = (float(np.median(v)) if len(v) >= 2 else None
+                           for v in (kinds["DRY"], kinds["INTERMEDIATE"], kinds["WET"]))
+        on_rain = len(kinds["INTERMEDIATE"]) + len(kinds["WET"])
+        everyone = on_rain + len(kinds["DRY"])
+        if n in slow or n == 1 or not everyone:
+            rain.append(("unknown", None))
+        elif dry is not None and inter is not None:
+            rain.append(("both", dry - inter))
+        elif on_rain == 0:
+            rain.append(("dry", None))
+        elif not kinds["DRY"]:
+            rain.append(("wet", None))
+        else:
+            rain.append(("unknown", None))
+        wets.append(inter - wet if inter is not None and wet is not None else None)
+    measured = _measured([g for kind, g in rain], -DRY_PENALTY * lap, 4 * lap)
+    out = []
+    for (kind, _), m in zip(rain, measured):
+        if kind == "dry":
+            out.append(-DRY_PENALTY * lap)
+        elif kind == "wet":
+            out.append(max(m if m is not None else 0.0, WET_PENALTY * lap))
+        else:
+            out.append(m)
+    # Safety car laps and lap 1 take the nearest lap that was judged.
+    judged = [n for n, (kind, _) in enumerate(rain) if kind != "unknown"]
+    out = [x if kind != "unknown" or not judged else out[min(judged, key=lambda m: abs(m - n))]
+           for n, ((kind, _), x) in enumerate(zip(rain, out))]
+    out = [0.0 if x is None else x for x in out]
+    # Full wets only gain where they were seen to; elsewhere teams preferred intermediates.
+    return Conditions(slow, tuple(round(x, 2) for x in out),
+                      tuple(round(min(lap, w) if w is not None else -FULL_WETS * lap, 2)
+                            for w in wets))
+
+
+def _tire_cost(track, tire, age, n, cond):
+    """Seconds one lap costs, against a new medium on a dry track."""
+    if tire in RAIN_TIRES:
+        gained = cond.rain[n - 1] + (cond.wets[n - 1] if tire == "WET" else 0)
+        return RAIN_WEAR * age - gained
+    t = strategy.TRACKS[track]["tires"][tire]
+    return t["offset"] + t["wear"] * age
+
+
+def _stop_cost(track, lap, cond):
+    cheap = lap in cond.slow or lap + 1 in cond.slow
     return strategy.TRACKS[track]["pit"] * (strategy.DATA["safety_car_stop"] if cheap else 1)
 
 
-def _paper_laps(track, stints, slow):
+def _paper_laps(track, stints, cond):
     """Seconds a strategy has cost on paper after each lap: tires plus pit stops."""
     total, out = 0.0, []
     for i, s in enumerate(stints):
-        total += _stop_cost(track, s["from"] - 1, slow) if i else 0
-        tire, age = strategy.TRACKS[track]["tires"][s["tire"]], s["age"]
+        total += _stop_cost(track, s["from"] - 1, cond) if i else 0
+        age = s["age"]
         for n in range(s["from"], s["to"] + 1):
-            if n in slow:
+            if n in cond.slow:
                 age += 0.4
             else:
-                total += tire["offset"] + tire["wear"] * age
+                total += _tire_cost(track, s["tire"], age, n, cond)
                 age += 1
             out.append(total)
     return out
 
 
-def _paper_cost(track, stints, slow):
-    return _paper_laps(track, stints, slow)[-1]
+def _paper_cost(track, stints, cond):
+    return _paper_laps(track, stints, cond)[-1]
 
 
 def _longest(track, data):
@@ -268,6 +387,8 @@ def _longest(track, data):
                 if s["tire"] == tire]
         usual = round(LONGEST * strategy.TRACKS[track]["tires"][tire]["life"])
         out[tire] = min(data["laps"] - 1, max([usual, *real]))
+    for tire in _tires(data)[len(strategy.TIRES):]:
+        out[tire] = data["laps"] - 1            # wear is not what limits rain tires
     return out
 
 
@@ -293,7 +414,7 @@ def _gaps(data):
     return out
 
 
-def _playable(car, laps):
+def _playable(car, laps, tires=strategy.TIRES):
     """Whether the tire record is complete and agrees with the visits to the pit lane."""
     s, visits = car["stints"], sorted(p["lap"] for p in car["pits"] if p["lap"] > 1)
     changes = [x["to"] for x in s[:-1]]
@@ -304,7 +425,7 @@ def _playable(car, laps):
     # Several one-lap stints: the field was led through the pit lane behind a safety car.
     if sum(x["to"] == x["from"] for x in s) > 1:
         return False
-    return (len(s) > 1 and all(x["tire"] in strategy.TIRES for x in s) and s[0]["from"] == 1
+    return (len(s) > 1 and all(x["tire"] in tires for x in s) and s[0]["from"] == 1
             and s[-1]["to"] >= laps - 3
             and all(b["from"] == a["to"] + 1 for a, b in zip(s, s[1:])))
 
@@ -318,12 +439,17 @@ def what_if_info(season, round_, track):
     drivers = [{"id": d, "place": data["results"][d]["position"],
                 "grid": data["results"][d]["grid"], "gap": round(gaps[d], 1),
                 "plan": _plan(data["cars"][d]["stints"])}
-               for d in gaps if _playable(data["cars"][d], data["laps"])]
+               for d in gaps if _playable(data["cars"][d], data["laps"], _tires(data))]
     if not drivers:
         return {"problem": "The tire data for this race is incomplete."}
+    cond = _conditions(data)
+    tires = dict(strategy.TRACKS[track]["tires"])
+    for tire in _tires(data)[len(strategy.TIRES):]:
+        tires[tire] = {"offset": 0.0, "wear": RAIN_WEAR, "life": data["laps"]}
     return {"problem": None, "laps": data["laps"], "drivers": drivers,
-            "slow": sorted(_slow_laps(data)), "longest": _longest(track, data),
-            "tires": strategy.TRACKS[track]["tires"], "pit": strategy.TRACKS[track]["pit"]}
+            "slow": sorted(cond.slow), "longest": _longest(track, data),
+            "tires": tires, "choices": list(_tires(data)), "pit": strategy.TRACKS[track]["pit"],
+            "rain": cond.rain and list(cond.rain)}
 
 
 def _plan(stints):
@@ -347,7 +473,7 @@ def _open(season, round_, track, driver):
     problem = _problem(data, track)
     if problem:
         raise ValueError(problem)
-    if driver not in _gaps(data) or not _playable(data["cars"][driver], data["laps"]):
+    if driver not in _gaps(data) or not _playable(data["cars"][driver], data["laps"], _tires(data)):
         raise ValueError("Choose a driver who finished this race.")
     return data, _real(data, driver)
 
@@ -360,21 +486,26 @@ def _real(data, driver):
 def _checked(plan, real, laps, longest):
     """Stints of a plan that the rules and the tires allow."""
     numbers = [s["lap"] for s in plan["stops"]]
-    if any(t not in strategy.TIRES for t in (plan["start"], *(s["tire"] for s in plan["stops"]))):
-        raise ValueError("Choose soft, medium or hard tires.")
+    if any(t not in longest for t in (plan["start"], *(s["tire"] for s in plan["stops"]))):
+        raise ValueError("Choose soft, medium or hard tires, or rain tires in a wet race.")
     if not 1 <= len(numbers) <= 5 or numbers != sorted(set(numbers)) or not (
             1 <= numbers[0] and numbers[-1] < laps):
         raise ValueError(f"Plan 1 to 5 pit stops on different laps from 1 to {laps - 1}.")
     if plan == _plan(real):
         return real
     stints = _stints(plan, laps, real)
-    if len({s["tire"] for s in stints}) < 2:
-        raise ValueError("The rules require at least two different tires in a dry race.")
+    if not _legal({s["tire"] for s in stints}):
+        raise ValueError("The rules require two different dry tires, unless rain tires are used.")
     for s in stints:
         if s["to"] - s["from"] + 1 > longest[s["tire"]]:
             raise ValueError(f"Nobody runs {s['tire'].lower()}s that long here. "
                              f"Keep them to {longest[s['tire']]} laps.")
     return stints
+
+
+def _legal(used):
+    """FIA rule: two different dry tires, unless intermediates or wets were used."""
+    return bool(set(used) & set(RAIN_TIRES)) or len(set(used) & set(strategy.TIRES)) >= 2
 
 
 def _best(track, data, real, slow, longest):
@@ -388,21 +519,23 @@ def _best(track, data, real, slow, longest):
 def what_if(season, round_, track, driver, plan):
     """Where a driver would probably have finished with other pit stops, and ahead of whom."""
     data, real = _open(season, round_, track, driver)
-    gaps, slow, longest = _gaps(data), _slow_laps(data), _longest(track, data)
+    gaps, slow, longest = _gaps(data), _conditions(data), _longest(track, data)
     stints = _checked(plan, real, data["laps"], longest)
     paper = _paper_cost(track, real, slow)
     best, ideal = _best(track, data, real, slow, longest)
     change, different = _paper_cost(track, stints, slow) - paper, _different(real, stints)
+    different *= RAIN_NOISE if data["wet"] else 1
     after = gaps[driver] + _draws(change, different)
     return {"driver": driver, "actual": data["results"][driver]["position"], "plan": plan,
             **_outcome(gaps, driver, change, different),
             "rivals": [{"id": d, "place": data["results"][d]["position"],
                         "was_ahead": gaps[driver] < g, "ahead": float((after < g).mean()),
                         "plan": _plan(data["cars"][d]["stints"])
-                        if _playable(data["cars"][d], data["laps"]) else None}
+                        if _playable(data["cars"][d], data["laps"], _tires(data)) else None}
                        for d, g in gaps.items() if d != driver],
             "best": {"plan": best, **_outcome(gaps, driver, _paper_cost(track, ideal, slow) - paper,
-                                              _different(real, ideal))}}
+                                              _different(real, ideal))},
+            "wet": data["wet"]}
 
 
 def _mistakes(track, real, slow, laps, longest):
@@ -432,13 +565,13 @@ def _mistakes(track, real, slow, laps, longest):
                              for n in range(low, high) if n != stop["lap"]))
         consider("tire", i + 1, ({**plan, "stops": [*stops[:i], {**stop, "tire": t},
                                                     *stops[i + 1:]]}
-                                 for t in strategy.TIRES if t != stop["tire"]))
+                                 for t in longest if t != stop["tire"]))
         consider("drop", i, [{**plan, "stops": stops[:i] + stops[i + 1:]}])
-    consider("tire", 0, ({**plan, "start": t} for t in strategy.TIRES if t != plan["start"]))
+    consider("tire", 0, ({**plan, "start": t} for t in longest if t != plan["start"]))
     taken = {s["lap"] for s in stops}
     consider("add", None, ({**plan, "stops": sorted([*stops, {"lap": n, "tire": t}],
                                                     key=lambda s: s["lap"])}
-                           for n in range(1, laps) if n not in taken for t in strategy.TIRES))
+                           for n in range(1, laps) if n not in taken for t in longest))
     best = {m["kind"]: m for m in sorted(found, key=lambda m: m["seconds"])}
     return sorted(best.values(), key=lambda m: -m["seconds"])
 
@@ -450,7 +583,7 @@ def _explain(mistake, plan, slow, laps):
     cheap = "when the field was slowed and stops were cheaper"
 
     def is_cheap(lap):
-        return lap in slow or lap + 1 in slow
+        return lap in slow.slow or lap + 1 in slow.slow
     if mistake["kind"] == "move":
         old, lap = plan["stops"][i]["lap"], new["stops"][i]["lap"]
         text = (f"The {nth[i]} stop, on lap {old}, looks too {'early' if lap > old else 'late'}. "
@@ -474,7 +607,7 @@ def duel(season, round_, track, driver, rival, plan):
     data, real = _open(season, round_, track, driver)
     theirs = _open(season, round_, track, rival)[1]
     gaps, laps = _gaps(data), data["laps"]
-    slow, longest = _slow_laps(data), _longest(track, data)
+    slow, longest = _conditions(data), _longest(track, data)
     stints = _checked(plan, real, laps, longest)
     paper = {driver: _paper_laps(track, real, slow), rival: _paper_laps(track, theirs, slow)}
 
@@ -498,12 +631,13 @@ def duel(season, round_, track, driver, rival, plan):
     planned_gap = [round(b[n] - a[n] - REAL_SHARE * (changed[n] - paper[driver][n]), 1)
                    for n in shown]
 
-    after = gaps[driver] + _draws(changed[-1] - paper[driver][-1], _different(real, stints))
+    noise = RAIN_NOISE if data["wet"] else 1
+    after = gaps[driver] + _draws(changed[-1] - paper[driver][-1], noise * _different(real, stints))
 
     def chance(answer):
         """How often the driver is ahead when the rival also changes strategy."""
         reply = _draws(_paper_cost(track, answer, slow) - paper[rival][-1],
-                       _different(theirs, answer), 2)
+                       noise * _different(theirs, answer), 2)
         return float((after < gaps[rival] + reply).mean())
     best, ideal = _best(track, data, theirs, slow, longest)
     try:
@@ -557,31 +691,31 @@ def _outcome(gaps, driver, paper, different):
 @lru_cache(maxsize=256)
 def _best_call(track, slow, laps, longest):
     """The best strategy with hindsight, knowing when the safety car came out."""
-    tires, longest = strategy.TRACKS[track]["tires"], dict(longest)
+    longest = dict(longest)
     cost = {}                           # (tire, first lap) -> total after each further lap
-    for tire in strategy.TIRES:
+    for tire in longest:
         for first in range(1, laps + 1):
             age, total, run = 0.0, 0.0, []
             for n in range(first, min(laps, first + longest[tire] - 1) + 1):
-                if n in slow:
+                if n in slow.slow:
                     age += 0.4
                 else:
-                    total += tires[tire]["offset"] + tires[tire]["wear"] * age
+                    total += _tire_cost(track, tire, age, n, slow)
                     age += 1
                 run.append(total)
             cost[tire, first] = run
-    states = {(n, frozenset([tire])): (c, ((n, tire),)) for tire in strategy.TIRES
+    states = {(n, frozenset([tire])): (c, ((n, tire),)) for tire in longest
               for n, c in enumerate(cost[tire, 1], 1) if n < laps}
     best = None
     for _ in range(4):
         following = {}
         for (done, used), (time, stints) in states.items():
-            for tire in strategy.TIRES:
+            for tire in longest:
                 now, start = used | {tire}, time + _stop_cost(track, done, slow)
                 for n, c in enumerate(cost[tire, done + 1], done + 1):
                     value = start + c
                     if n == laps:
-                        if len(now) > 1 and (best is None or value < best[0]):
+                        if _legal(now) and (best is None or value < best[0]):
                             best = (value, stints + ((laps, tire),))
                     elif (n, now) not in following or value < following[n, now][0]:
                         following[n, now] = (value, stints + ((n, tire),))

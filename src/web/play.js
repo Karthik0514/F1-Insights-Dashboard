@@ -120,7 +120,8 @@ export async function picks(_, query) {
 
 // ----------------------------------------------------------------- strategy
 const TIRES = ["SOFT", "MEDIUM", "HARD"];
-const name = (t) => t[0] + t.slice(1).toLowerCase();
+const name = (t) => t === "WET" ? "Full wet" : t[0] + t.slice(1).toLowerCase();
+const RAIN = ["INTERMEDIATE", "WET"];
 const tire = (t) => html`<span class="tire ${t}">${t[0]}</span>`;
 const strat = { data: null, track: null, daily: true, plan: null, redraw: null };
 
@@ -147,8 +148,8 @@ export function editor() {
     ${strat.plan.stops.map((s, i) => html`<button class="stop" role="slider" data-stop="${i}" style="left:${s.lap / t.laps * 100}%" aria-label="Pit stop ${i + 1}" aria-valuemin="1" aria-valuemax="${t.laps - 1}" aria-valuenow="${s.lap}" aria-valuetext="Lap ${s.lap}"></button>`)}</div>
   <p class="muted small">Drag the white handles to move your pit stops, or select one and use the arrow keys.</p>
   <div class="stints">${stints.map((s, i) => html`<div class="panel stint-card"><strong class="num">Laps ${s.from} to ${s.to}</strong>
-    <div class="choice">${TIRES.map((k) => html`<button data-act="tire" data-i="${i}" data-tire="${k}" aria-pressed="${k === s.tire}" aria-label="${name(k)} for stint ${i + 1}">${tire(k)}</button>`)}</div>
-    <span class="small ${s.laps > t.tires[s.tire].life ? "warn" : "muted"}">${s.laps > t.tires[s.tire].life ? `Too long: ${name(s.tire).toLowerCase()}s fade after ${t.tires[s.tire].life} laps` : `${name(s.tire)}s last about ${t.tires[s.tire].life} laps here`}</span></div>`)}</div>
+    <div class="choice">${(t.choices || TIRES).map((k) => html`<button data-act="tire" data-i="${i}" data-tire="${k}" aria-pressed="${k === s.tire}" aria-label="${name(k)} for stint ${i + 1}">${tire(k)}</button>`)}</div>
+    <span class="small ${s.laps > t.tires[s.tire].life ? "warn" : "muted"}">${RAIN.includes(s.tire) ? `${name(s.tire)}s only pay off while the track is wet` : s.laps > t.tires[s.tire].life ? `Too long: ${name(s.tire).toLowerCase()}s fade after ${t.tires[s.tire].life} laps` : `${name(s.tire)}s last about ${t.tires[s.tire].life} laps here`}</span></div>`)}</div>
   <div class="actions"><button class="btn slim" data-act="add-stop" ${strat.plan.stops.length >= strat.data.max_stops ? "disabled" : ""}>Add a stop</button><button class="btn slim" data-act="drop-stop" ${strat.plan.stops.length < 2 ? "disabled" : ""}>Remove a stop</button></div>`;
 }
 
