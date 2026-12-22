@@ -78,6 +78,13 @@ def _int(value):
     return int(value) if value not in (None, "") else None
 
 
+def _float(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def download(client, season):
     """Fetch one season and return rows ready to insert."""
     out = {"races": [], "results": [], "qualifying": [], "standings": [],
@@ -88,7 +95,8 @@ def download(client, season):
         out["races"].append((
             season, int(r["round"]), r["raceName"], c["circuitId"], c["circuitName"],
             c["Location"]["locality"], c["Location"]["country"], r["date"], r.get("time"),
-            json.dumps({k: r[k] for k in SESSION_KEYS if k in r})))
+            json.dumps({k: r[k] for k in SESSION_KEYS if k in r}),
+            _float(c["Location"].get("lat")), _float(c["Location"].get("long"))))
     if not out["races"]:
         return out
 

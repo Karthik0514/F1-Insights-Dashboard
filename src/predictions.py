@@ -6,7 +6,7 @@ import logging
 import threading
 from datetime import datetime, timezone
 
-from . import db, sync
+from . import db, sync, weather
 from .ml.race_predictor import EXPERTS, MIN_RACES, MODEL_VERSION, RacePredictor
 
 log = logging.getLogger("f1.predictions")
@@ -54,7 +54,7 @@ def load_races():
     Entries are sorted by driver id and not by result, so that nothing downstream
     (such as ties between pit-lane starters) can depend on the finishing order.
     """
-    races, pace = {}, weekend_pace()
+    races, pace, wet = {}, weekend_pace(), weather.wetness()
     for r in db.rows("""SELECT season, round, driver_id, constructor_id, grid, position,
                                position_text
                         FROM results WHERE kind='race' AND position_text != 'W'
@@ -64,6 +64,7 @@ def load_races():
         race["entries"].append({"driver": r["driver_id"], "constructor": r["constructor_id"],
                                 "grid": r["grid"] or 0, "position": r["position"],
                                 "finished": r["position_text"].isdigit(),
+                                "wet": wet.get((r["season"], r["round"]), 0.0),
                                 **pace.get((r["season"], r["round"]), {}).get(r["driver_id"], {})})
     return list(races.values())
 
@@ -123,8 +124,12 @@ def _refresh():
     races = load_races()
     upcoming = next_race()
     entries, basis = upcoming_entries(upcoming) if upcoming else (None, None)
+    sky = upcoming and weather.forecast(upcoming)
+    if entries and sky:
+        entries = [{**e, "wet": sky["wet"]} for e in entries]
     state = json.dumps([MODEL_VERSION, races, basis, entries,
-                        upcoming and [upcoming["season"], upcoming["round"]]])
+                        upcoming and [upcoming["season"], upcoming["round"]],
+                        sky and {k: v for k, v in sky.items() if k != "updated"}])
     fingerprint = hashlib.sha256(state.encode()).hexdigest()
     if _latest.get("fingerprint") == fingerprint:
         return
@@ -142,7 +147,10 @@ def _refresh():
         with db.connect() as con:
             con.execute("DELETE FROM predictions")
             con.executemany("INSERT INTO predictions VALUES (?,?,?,?)", [
-                (s, r, fingerprint, json.dumps({"basis": b, "drivers": p}))
+                (s, r, fingerprint, json.dumps({
+                    "basis": b, "drivers": p,
+                    **({"weather": sky} if sky and (s, r) == (upcoming["season"], upcoming["round"])
+                       else {})}))
                 for s, r, b, p in out])
         log.info("Stored predictions for %d races", len(out))
     _latest.update(fingerprint=fingerprint, model=model)
@@ -203,6 +211,19 @@ def health():
             "races": len(load_races()), "summary": summary,
             "experts": sorted(({"name": ABOUT[e][0], "about": ABOUT[e][1], "weight": trust[e]}
                                for e in EXPERTS), key=lambda e: -e["weight"])}
+
+
+def rain_report():
+    """What the model has learned about rain: races, how much it calms down, best drivers."""
+    model = _latest.get("model")
+    if db.moment.get() or not model:        # it knows races the shield is hiding
+        return None
+    drivers = {d["driver"] for d in lineup()}
+    skill = sorted(((model._wet_skill(d), d) for d in drivers
+                    if model.history.get(("wet", d))), reverse=True)
+    return {"races": len(model.wet_races), "calm": round(model.calm, 2),
+            "best": [{"driver": d, "races": len(model.history[("wet", d)]), "skill": round(v, 3)}
+                     for v, d in skill[:3] if v > 0]}
 
 
 def _score(order, place):

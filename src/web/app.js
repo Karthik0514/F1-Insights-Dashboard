@@ -15,8 +15,9 @@ const ROUTES = {
   drivers: [pages.drivers, "Drivers"], driver: [pages.driverPage, "Driver"], login: [pages.login, "Log in"],
   signup: [pages.signup, "Sign up"], reset: [pages.reset, "Reset your password"],
   account: [pages.account, "Your account"], about: [pages.about, "About"],
+  ai: [pages.ai, "Our AI"],
 };
-const NAV = [["", "Home"], ["play", "Play"], ["relive", "Relive"], ["predictions", "Predictions"],
+const NAV = [["", "Home"], ["play", "Play"], ["relive", "Relive"], ["predictions", "Predictions"], ["ai", "Our AI"],
   ["races", "Races"], ["standings", "Standings"], ["drivers", "Drivers"]];
 const main = $("#main");
 const segments = () => location.pathname.split("/").filter(Boolean).map((s) => {

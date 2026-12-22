@@ -28,7 +28,7 @@ def season(year, done, total, first_date):
     for rnd in range(1, total + 1):
         date = (first_date + timedelta(days=7 * (rnd - 1))).strftime("%Y-%m-%d")
         data["races"].append((year, rnd, f"Race {rnd}", "c", "C", "L", "N", date,
-                              "12:00:00Z", "{}"))
+                              "12:00:00Z", "{}", None, None))
         if rnd > done:
             continue
         grid = sorted(DRIVERS, key=lambda d: int(d[1]) + rng.gauss(0, 2))

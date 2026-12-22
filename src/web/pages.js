@@ -6,7 +6,7 @@ import {
   raceIso, resultTable, seasonPicker, standingsTable, state, tag, teamStyle, trackMap, when,
 } from "./core.js";
 import { expertTable, missList, raceStrategies, strategyTab, telemetryTab } from "./insights.js";
-import { podiumSteps } from "./play.js";
+import { podiumSteps, strip } from "./play.js";
 import { pitWallTable } from "./relive.js";
 
 const BASIS = {
@@ -64,12 +64,57 @@ function latest(d) {
         <ol class="others">${others.map((r) => html`<li><b class="num">${r.position}</b>${driver(r.driver, false)}<span class="num muted">${r.time}</span></li>`)}</ol>`, html`<div class="actions"><a class="btn" href="/race/${race.season}/${race.round}">Full result${arrow}</a></div>`)}</div></section>`;
 }
 
-function upNext({ race, prediction }) {
-  const hidden = hiddenFrom(race.season, race.round), pick = prediction?.drivers[0], link = `/race/${race.season}/${race.round}`;
-  return html`<section class="panel upnext">${trackMap(race.circuit_id, "loop")}<div class="section"><p class="muted">Next race: round ${race.round}, ${race.locality}, ${race.country}</p><h2>${race.name}</h2><p>${when(race)}</p>
-    <dl class="facts">${race.started ? html`<div><dt>Status</dt><dd>${hidden ? "Result hidden" : "Awaiting result"}</dd></div>` : html`<div><dt>Lights out in</dt><dd data-until="${race.start}"></dd></div>`}${pick && html`<div><dt>Our favorite</dt><dd>${pick.driver.last}, ${pct(pick.win)}</dd></div>`}</dl>
-    <div class="actions">${!race.started && html`<a class="btn primary" href="/picks">Pick your podium${arrow}</a>`}<a class="btn" href="${link}">Race details</a></div></div></section>`;
+// The next race: our podium, the forecast and the strategy we would race.
+const TIRE = { SOFT: "soft", MEDIUM: "medium", HARD: "hard" };
+export function planText(plan, laps) {
+  const ends = [...plan.stops.map((s) => s.lap), laps], tires = [plan.start, ...plan.stops.map((s) => s.tire)];
+  return tires.map((t, i) => `${i ? "then " : "Start on "}${TIRE[t]}${i < ends.length - 1 ? ` to lap ${ends[i]}` : " to the flag"}`).join(", ");
 }
+const stopWord = (n) => n === 1 ? "One stop" : n === 2 ? "Two stops" : `${n} stops`;
+
+function forecastPanel(sky, race) {
+  if (!sky) return html`<article class="panel card"><p class="eyebrow">Weather at the start</p><h3>No forecast yet</h3>
+    <p class="muted">${race.started ? "The race has started." : "Forecasts appear about two weeks before the race. Until then our AI assumes a dry race."}</p></article>`;
+  const wet = sky.wet >= 0.2;
+  return html`<article class="panel card ${wet ? "wet" : ""}"><p class="eyebrow">Weather at the start</p><h3>${sky.summary}</h3>
+    <dl class="facts small-facts"><div><dt>Chance of rain</dt><dd>${sky.rain}%</dd></div><div><dt>Air</dt><dd>${sky.air}°C</dd></div><div><dt>Wind</dt><dd>${sky.wind} km/h</dd></div></dl>
+    <p class="muted">${wet ? `Our AI expects about ${Math.round(sky.wet * 100)}% of the race on rain tires, so it weighs rain records and spreads its chances wider.` : "Our AI treats it as a dry race."} Forecast by Open-Meteo, updated every few hours.</p></article>`;
+}
+
+function strategyPanel(plan) {
+  if (!plan) return html`<article class="panel card"><p class="eyebrow">Strategy we would race</p><h3>New track</h3><p class="muted">We have no tire figures for this circuit yet. They are learned from real laps after the first race here.</p></article>`;
+  const next = plan.others[0];
+  return html`<article class="panel card"><p class="eyebrow">Strategy we would race</p><h3>${stopWord(plan.stops)}</h3>${strip(plan.plan, plan.laps)}
+    <p>${planText(plan.plan, plan.laps)}.</p>
+    <p class="muted">Fastest in ${pct(plan.fastest)} of ${plan.races} simulated races with random safety cars and tire wear.${next ? ` ${stopWord(next.stops)} is ${next.behind} s slower on average.` : ""} A stop costs ${plan.pit} s here.</p>
+    ${plan.rain && html`<p class="note">${plan.rain}</p>`}</article>`;
+}
+
+function podiumPanel(prediction, race) {
+  if (!prediction) return html`<article class="panel card"><p class="eyebrow">Our podium</p><h3>Coming soon</h3><p class="muted">The prediction appears once the line-up for the season is confirmed, and sharpens after practice and qualifying.</p></article>`;
+  return html`<article class="panel card podium-card"><p class="eyebrow">Our podium</p>
+    <ol class="calls">${prediction.drivers.slice(0, 3).map((p, i) => html`<li style="${teamStyle(p.driver.team_id)}"><b class="num">P${i + 1}</b>${avatar(p.driver)}<span><a href="/driver/${p.driver.id}">${full(p.driver)}</a><small class="muted">${p.driver.team || ""}</small></span><span class="num r"><strong>${pct(p.win)}</strong><small class="muted">to win</small></span><span class="num r"><strong>${pct(p.podium)}</strong><small class="muted">podium</small></span></li>`)}</ol>
+    <p class="muted">${BASIS[prediction.basis]}</p>
+    <div class="actions"><a class="btn slim" href="/race/${race.season}/${race.round}?tab=prediction">Full order${arrow}</a></div></article>`;
+}
+
+function weekend({ race, prediction, weather, strategy }) {
+  const hidden = hiddenFrom(race.season, race.round), link = `/race/${race.season}/${race.round}`;
+  return html`<section class="section weekend"><div class="panel upnext">${trackMap(race.circuit_id, "loop")}<div class="section"><p class="muted">Race weekend: round ${race.round}, ${race.locality}, ${race.country}</p><h2>${race.name}</h2><p>${when(race)}</p>
+    <dl class="facts">${race.started ? html`<div><dt>Status</dt><dd>${hidden ? "Result hidden" : "Awaiting result"}</dd></div>` : html`<div><dt>Lights out in</dt><dd data-until="${race.start}"></dd></div>`}</dl>
+    <div class="actions">${!race.started && html`<a class="btn primary" href="/picks">Pick your podium${arrow}</a>`}<a class="btn" href="${link}">Race details</a><a class="btn" href="/ai">How our AI decides</a></div></div></div>
+    <div class="cards">${podiumPanel(prediction, race)}${forecastPanel(weather, race)}${strategyPanel(strategy)}</div></section>`;
+}
+
+// A short account of the AI, with a link to the full page.
+function aiBand(d) {
+  const r = d.record;
+  return html`<section class="panel ai-band"><div class="copy"><p class="eyebrow">Our AI</p><h2>It predicts, plans and owns up to its mistakes.</h2>
+    <p class="muted">Before every race it works out each driver's chances from qualifying, practice pace, form and the weather forecast, and picks the pit strategy it would race. Afterwards it is scored on what really happened, and it adjusts by itself.</p>
+    <div class="actions"><a class="btn primary" href="/ai">What our AI does${arrow}</a><a class="btn" href="/predictions">Its record</a></div></div>
+    ${r && html`<dl class="facts"><div><dt>Winners called in ${d.season}</dt><dd>${share(r.model.winner)}</dd></div><div><dt>Podium drivers found</dt><dd>${share(r.model.podium)}</dd></div><div><dt>Average miss per driver</dt><dd>${r.model.error.toFixed(1)} <small class="muted">places, against ${r.grid.error.toFixed(1)} for the starting order</small></dd></div></dl>`}</section>`;
+}
+const share = (p) => `${Math.round(p * 100)}%`;
 
 function features(d) {
   const newest = state.status.latest[0], on = Boolean(state.status.hidden), top = d.drivers[0]?.driver;
@@ -97,7 +142,8 @@ export async function home() {
   const d = await api("home"), { me } = state, travel = asOf() && d.next;
   return html`<div class="stack">${travel ? morning(d.next) : welcome(d)}
     ${d.drivers.length > 0 && latest(d)}
-    ${!travel && d.next && upNext(d.next)}
+    ${!travel && d.next && weekend(d.next)}
+    ${!travel && aiBand(d)}
     ${me && html`<section class="section"><div class="title"><h2>Your drivers</h2><a href="/drivers/${d.season}">Find drivers</a></div>
       ${d.followed.length ? html`<div class="cols">${d.followed.map(followCard)}</div>` : html`<div class="panel empty"><p>You are not following anyone yet. Follow a driver to see their results here.</p><a class="btn primary" href="/drivers/${d.season}">Choose drivers</a></div>`}</section>`}
     ${features(d)}
@@ -314,9 +360,57 @@ export const recoveryCode = (code) => html`<div class="narrow">${head("Save your
 
 export const about = () => html`${head("About F1 Insights")}<div class="stack">
   <section class="section"><h2>Where the data comes from</h2><p>Results come from the community-run <a href="https://github.com/jolpica/jolpica-f1">Jolpica F1 API</a>, licensed <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>. After each download we check that every driver's race and sprint points add up to the official championship table.</p></section>
-  <section class="section"><h2>How predictions work</h2><p>The model scores each driver on their grid slot, recent finishes, recent grid slots and their team's recent finishes. Before each race, four versions of the model score every driver from their starting place, recent results, qualifying gaps and race pace in practice. After the race, the versions that rated the real podium highest gain trust, so the model keeps adjusting by itself. It also studies big misses. Breakdowns, slow pace and extra pit stops are found in the timing data and shown on each race page, and one version ignores results spoiled by breakdowns and crashes. It cannot foresee weather, crashes or the strategy a team will choose, and plans from our strategy game never affect it. Treat it as fun and not as betting advice.</p></section>
+  <section class="section"><h2>How predictions work</h2><p>The model scores each driver on their grid slot, recent finishes, recent grid slots and their team's recent finishes. Before each race, four versions of the model score every driver from their starting place, recent results, qualifying gaps and race pace in practice. After the race, the versions that rated the real podium highest gain trust, so the model keeps adjusting by itself. It also studies big misses. Breakdowns, slow pace and extra pit stops are found in the timing data and shown on each race page, and one version ignores results spoiled by breakdowns and crashes. It reads the race-day rain forecast from Open-Meteo: in the wet it weighs each driver's record in earlier rain races and spreads its chances wider. It cannot foresee crashes or the strategy a team will choose, and plans from our strategy game never affect it. <a href="/ai">More about our AI</a>. Treat it as fun and not as betting advice.</p></section>
   <section class="section"><h2>How strategy races work</h2><p>Tire wear, pit stop times and safety car rates are fitted to real laps from <a href="https://openf1.org">OpenF1</a> (CC BY-NC-SA 4.0). The best plan fans have raced at each track joins later races as the Fan Playbook, without anyone's name. If it proves faster than the AI Strategist's own plan over hundreds of simulated races, the AI adopts it. Every car is equally fast. The AI Strategist checks every legal combination of tires and pit laps for a normal race, but like you it cannot know about safety cars or unusual wear in advance.</p></section>
   <section class="section"><h2>How replays and what-ifs work</h2><p>Replays use official lap times, places, tires and race control messages from OpenF1. The commentary is written by rules from that data, so it can miss things the cameras saw. The what-if machine keeps every other car's real race and prices your change with our tire and pit stop figures. It gives a likely range, not a fact.</p><p>The spoiler shield and time machine work on our server: hidden results are never sent to the page, except the replay you choose to open. The strategy games always use today's data.</p></section>
+  <section class="section"><h2>Weather</h2><p>Forecasts come from <a href="https://open-meteo.com">Open-Meteo</a> (CC BY 4.0). Only the circuit's location and the race date are sent. How wet past races were is worked out from the tires teams used.</p></section>
   <section class="section"><h2>Track maps and pictures</h2><p>Track outlines come from the <a href="https://github.com/bacinger/f1-circuits">f1-circuits</a> project (MIT license).</p>${state.status.media.credits && html`<p style="white-space:pre-line">${state.status.media.credits}</p>`}</section>
   <section class="section"><h2>What we store about you</h2><p>Your email, display name, a hashed password and recovery code, the drivers you follow, your picks and your strategies. Your display name appears on leaderboards and in other fans' strategy races. We also note the days you visit, and count page views without linking them to anyone. One cookie keeps you logged in. There are no ads or outside trackers. Deleting your account removes all of it.</p></section>
   <section class="section"><h2>Unofficial</h2><p>This app is not associated with Formula 1, the FIA or any team. F1 and related marks belong to their owners.</p></section></div>`;
+
+// -------------------------------------------------------------------- our AI
+const check = (title, text) => html`<li><strong>${title}</strong><span class="muted">${text}</span></li>`;
+
+export async function ai() {
+  const d = await api("ai"), r = d.record, rain = d.rain, s = d.strategy;
+  return html`${head("Our AI", "What it does, what it takes into account and how well it has done. Every number here comes from real races.")}<div class="stack">
+  <section class="section"><h2>What it does</h2><div class="cards four">
+    <article class="panel card"><p class="eyebrow">1. Calls the podium</p><h3>Chances, not guesses</h3><p class="muted">Before every race it gives each driver a chance of winning and of finishing in the top three. The chances add up, so a 40% favorite is expected to lose more often than not.</p></article>
+    <article class="panel card"><p class="eyebrow">2. Plans the strategy</p><h3>The pit plan it would race</h3><p class="muted">It checks every legal mix of tires and pit laps, then races the best one-, two- and three-stop plans through hundreds of simulated races with random safety cars and tire wear.</p></article>
+    <article class="panel card"><p class="eyebrow">3. Explains the race</p><h3>What went wrong, and for whom</h3><p class="muted">After a race it looks for breakdowns, slow pace and extra pit stops in the timing data. In What if? it prices any change to a real strategy and shows which rivals the better call would have beaten.</p></article>
+    <article class="panel card"><p class="eyebrow">4. Learns by itself</p><h3>Mistakes change the next call</h3><p class="muted">Four versions of the model compete, each looking at different things. After every race the ones that rated the real podium highest earn more trust. Fans' strategies that prove faster are adopted too.</p></article></div></section>
+
+  ${r && html`<section class="section"><div class="title"><h2>How well it has done</h2><a href="/predictions">Race by race</a></div>
+    <dl class="facts"><div><dt>Races predicted</dt><dd>${d.predicted}</dd></div><div><dt>Winners called</dt><dd>${d.called}</dd></div><div><dt>Podium places found</dt><dd>${d.podiums} <small class="muted">of ${3 * d.predicted}</small></dd></div></dl>
+    <p class="muted">Each of these was predicted using only the races before it, and the record keeps every miss. "Starting order" is the simplest guess: everyone finishes where they start. It is hard to beat, so it is the fair test.</p>${comparison(r)}
+    ${d.learning && html`<h3>Which version it trusts now</h3>${expertTable(d.learning)}`}</section>`}
+
+  <section class="section"><h2>What it takes into account</h2><div class="cols">
+    <div class="section"><h3>The cars and drivers</h3><ul class="checks">
+      ${check("Starting grid", "Where each car starts, with pit-lane starters at the back.")}
+      ${check("Qualifying gaps", "How far each driver was from pole in time, not just in places.")}
+      ${check("Race pace in practice", "Long runs on the same tires, compared with the field.")}
+      ${check("Recent form", "Results of the driver and the team, newest counting most, renamed teams included.")}
+      ${check("Bad luck removed", "One version ignores breakdowns and crashes, so one bad day does not sink a fast driver.")}</ul></div>
+    <div class="section"><h3>The weather</h3><ul class="checks">
+      ${check("Race-day forecast", "Chance of rain and how heavy at the start, from Open-Meteo, from about two weeks out.")}
+      ${check("Rain records", `How each driver has done in ${rain ? `the ${rain.races} wet races it has studied` : "earlier wet races"}, compared with their form. Few races are wet, so it is cautious with this.`)}
+      ${check("Rain shakes up the order", `In the rain the starting grid counts for less and the favorite's chances shrink. How much was learned from ${rain ? `those ${rain.races}` : "past"} wet races.`)}
+      ${rain?.best.length > 0 && html`<li><strong>Best in the wet right now</strong><span class="faces-row">${rain.best.map((b) => html`<span>${avatar(b.driver)} ${b.driver.last}</span>`)}</span></li>`}</ul></div>
+    <div class="section"><h3>FIA rules</h3><ul class="checks">
+      ${check("Two dry tire types", "In a dry race every car must use two different dry tires. Its strategies always do. The rule lifts once rain tires are used.")}
+      ${check("Cheaper stops under the safety car", `A stop behind the safety car or virtual safety car costs about ${Math.round(100 * (1 - s.safety_car_stop))}% less time, so its simulations include them.`)}
+      ${check("Parc fermé", "Cars cannot be changed after qualifying, so qualifying pace is the car that races.")}
+      ${check("Sprint weekends", "With one practice session there is less pace data. It works with what there is.")}
+      ${check("Pit loss per track", `Measured from real stops at each of ${s.tracks} circuits, from ${points(s.laps)} laps in ${s.races} races.`)}</ul></div></div></section>
+
+  <section class="section"><h2>What makes it stand out</h2><div class="cards">
+    <article class="panel card"><h3>It shows its working</h3><p class="muted">Every prediction comes with chances, the inputs it used and a public record of how it did, misses included.</p></article>
+    <article class="panel card"><h3>It knows when to be unsure</h3><p class="muted">When rain is forecast it spreads its chances, instead of pretending the grid will hold.</p></article>
+    <article class="panel card"><h3>You can race it</h3><p class="muted">The same strategy AI enters the daily strategy race. Beat it with a better plan, and it learns your plan.</p></article>
+    <article class="panel card"><h3>No spoilers</h3><p class="muted">With the spoiler shield or the time machine on, it only knows the races you have seen.</p></article>
+    <article class="panel card"><h3>Real strategies, retested</h3><p class="muted">What if? keeps every other car's real race and moves only your stop, so you see who it would really have beaten.</p></article>
+    <article class="panel card"><h3>Free and private</h3><p class="muted">No ads, no betting and no outside trackers. It is made for fans.</p></article></div></section>
+
+  <section class="section"><h2>What it cannot know</h2><p>Crashes, team orders, grid penalties announced after qualifying, and a forecast that changes on the day. Its strategy simulations treat every car as equally fast and do not model laps in the rain. Treat it as a well-informed fan, not as betting advice.</p></section></div>`;
+}

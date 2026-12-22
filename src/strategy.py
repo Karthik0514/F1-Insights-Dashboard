@@ -153,3 +153,38 @@ def race(track_id, entries, conditions):
         tied = i and round(e["laps"][-1], 6) == round(out[i - 1]["laps"][-1], 6)
         e["rank"] = out[i - 1]["rank"] if tied else i + 1
     return out
+
+
+# FIA tire rules the race weekend advice follows.
+RAIN_RULE = ("If it rains, intermediates suit a damp track and full wets heavy rain. "
+             "Once a car has used rain tires, the rule that every car must use two "
+             "different dry tires no longer applies.")
+
+
+@lru_cache(maxsize=64)
+def recommend(track_id, races=300):
+    """The plan we would race: the best one-, two- and three-stop plans, each run through
+    the same random races (safety cars, tire wear), and the fastest on average kept.
+
+    Returns None for a track without fitted figures.
+    """
+    if track_id not in TRACKS:
+        return None
+    options = []
+    for stops in (1, 2, 3):
+        plan = best_plan(track_id, (stops,))
+        if all(plan != o["plan"] for o in options):
+            options.append({"stops": stops, "plan": plan})
+    seeds = range(races)
+    times = [times_under(track_id, o["plan"], seeds) for o in options]
+    fastest = [min(range(len(options)), key=lambda i: times[i][s]) for s in seeds]
+    for i, o in enumerate(options):
+        o["mean"] = sum(times[i]) / races
+        o["fastest"] = fastest.count(i) / races
+    options.sort(key=lambda o: o["mean"])
+    best = options[0]
+    return {"plan": best["plan"], "stops": best["stops"], "fastest": best["fastest"],
+            "races": races, "laps": TRACKS[track_id]["laps"], "pit": TRACKS[track_id]["pit"],
+            "safety_car": TRACKS[track_id]["safety_car"],
+            "others": [{"stops": o["stops"], "plan": o["plan"], "fastest": o["fastest"],
+                        "behind": round(o["mean"] - best["mean"], 1)} for o in options[1:]]}

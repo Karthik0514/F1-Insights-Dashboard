@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS races (
     season INTEGER, round INTEGER, name TEXT NOT NULL,
     circuit_id TEXT NOT NULL, circuit_name TEXT NOT NULL,
     locality TEXT, country TEXT, date TEXT NOT NULL, time TEXT,
-    sessions TEXT NOT NULL DEFAULT '{}', PRIMARY KEY (season, round));
+    sessions TEXT NOT NULL DEFAULT '{}', lat REAL, lng REAL, PRIMARY KEY (season, round));
 CREATE TABLE IF NOT EXISTS drivers (
     driver_id TEXT PRIMARY KEY, code TEXT, number TEXT,
     given_name TEXT, family_name TEXT, nationality TEXT, dob TEXT);
@@ -152,6 +152,11 @@ def init():
     with connect() as con:
         con.execute("PRAGMA journal_mode=WAL")
         con.executescript(SCHEMA)
+        # Databases made before circuits had coordinates (used for weather forecasts).
+        have = {r[1] for r in con.execute("PRAGMA table_info(races)")}
+        for column in ("lat", "lng"):
+            if column not in have:
+                con.execute(f"ALTER TABLE races ADD COLUMN {column} REAL")
 
 
 @contextmanager

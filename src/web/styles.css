@@ -560,3 +560,37 @@ article.race-card { min-height: 270px; }
   .feed .tag { justify-self: start; }
   .feed li > span:last-child { grid-column: 1 / -1; }
 }
+
+/* race weekend and our AI */
+.eyebrow { color: var(--accent); font-size: .8rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.cards { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+.cards.four { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+.card { padding: 22px; display: grid; gap: 12px; align-content: start; min-width: 0; }
+.card.wet { border-color: color-mix(in srgb, var(--s1) 60%, var(--line)); background: linear-gradient(160deg, color-mix(in srgb, var(--s1) 14%, var(--surface)), var(--surface) 60%); }
+.card .strip { min-width: 0; height: 20px; }
+.small-facts dd { font-size: 1.35rem; }
+.note { border-left: 3px solid var(--s1); padding-left: 12px; font-size: .9rem; }
+.calls { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.calls li { display: grid; grid-template-columns: 2.2rem auto minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.calls li:last-child { border-bottom: 0; }
+.calls li > b { color: var(--team); font-size: 1.05rem; }
+.calls span { display: grid; min-width: 0; }
+.calls span a { color: var(--ink); font-weight: 650; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.calls .r { text-align: right; }
+.calls small { font-size: .75rem; }
+.ai-band { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 32px; align-items: center; padding: 36px;
+  background: radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--accent) 16%, var(--surface)), var(--surface) 55%); }
+.ai-band .copy { display: grid; gap: 14px; }
+.ai-band .facts { flex-direction: column; gap: 12px; }
+.checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.checks li { display: grid; gap: 2px; padding-left: 28px; position: relative; }
+.checks li::before { content: ""; position: absolute; left: 2px; top: .3em; width: 14px; height: 8px; border: solid var(--accent); border-width: 0 0 2px 2px; transform: rotate(-45deg); }
+.faces-row { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.faces-row > span { display: inline-flex; align-items: center; gap: 8px; }
+.facts dd small { font-size: 1rem; }
+@media (max-width: 720px) {
+  .ai-band { grid-template-columns: 1fr; padding: 24px; }
+  .ai-band .facts { flex-direction: row; }
+  .calls li { grid-template-columns: 2rem auto minmax(0, 1fr) auto; }
+  .calls li > span:last-child { display: none; }
+}

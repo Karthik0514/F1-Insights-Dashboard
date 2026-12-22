@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import (admin, auth, config, db, games, insights, media, openf1, predictions, replay,
-               strategy, sync)
+               strategy, sync, weather)
 from .auth import UserError
 
 log = logging.getLogger("f1.app")
@@ -352,9 +352,23 @@ def _prediction(season, round_):
     if not found:
         return None
     names, teams = _driver_names(), _team_names()
-    return {"basis": found["basis"], "drivers": [
+    return {"basis": found["basis"], "weather": found.get("weather"), "drivers": [
         {**d, "driver": _driver_view(d["driver"], names, teams, d["constructor"])}
         for d in found["drivers"]]}
+
+
+def _weekend(race):
+    """Everything about the next race: prediction, forecast and the strategy we would race."""
+    prediction = _prediction(race["season"], race["round"])
+    sky = prediction and prediction["weather"]
+    if not sky and not race["started"]:
+        sky = weather.forecast(race)
+    plan = strategy.recommend(race["circuit_id"])
+    if plan:
+        plan = {**plan, "track": race["circuit_name"],
+                "rain": strategy.RAIN_RULE if sky and (sky["wet"] >= 0.2 or sky["rain"] >= 30)
+                else None}
+    return {"race": race, "prediction": prediction, "weather": sky, "strategy": plan}
 
 
 def _results(season, round_, kind):
@@ -411,9 +425,7 @@ def home(user=Depends(current_user)):
         "finished": done == total and total > 0,
         "last": {"race": _race_view(last),
                  "podium": _results(last["season"], last["round"], "race")[:3]} if last else None,
-        "next": {"race": _race_view(upcoming),
-                 "prediction": _prediction(upcoming["season"], upcoming["round"])}
-        if upcoming else None,
+        "next": _weekend(_race_view(upcoming)) if upcoming else None,
         "drivers": drivers[:5], "constructors": _standings(season, "constructor")[:5],
         "record": predictions.record(season)["summary"], "followed": followed}
 
@@ -592,6 +604,26 @@ def prediction_record(season: int):
             "next": {"race": _race_view(upcoming),
                      "prediction": _prediction(upcoming["season"], upcoming["round"])}
             if upcoming else None}
+
+
+@app.get("/api/ai")
+def our_ai():
+    """What the AI does, what it looks at and how well it has done, for the "Our AI" page."""
+    names, teams = _driver_names(), _team_names()
+    rain = predictions.rain_report()
+    if rain:
+        rain["best"] = [{**b, "driver": _driver_view(b["driver"], names, teams)}
+                        for b in rain["best"]]
+    record = predictions.record()
+    upcoming = predictions.next_race()
+    return {"record": record["summary"], "predicted": len(record["races"]),
+            "called": sum(r["hit"] for r in record["races"]),
+            "podiums": sum(r["podium_hits"] for r in record["races"]),
+            "learning": predictions.health(), "rain": rain,
+            "strategy": {"tracks": len(strategy.TRACKS), "races": strategy.DATA["races"],
+                         "laps": strategy.DATA["laps"],
+                         "safety_car_stop": strategy.DATA["safety_car_stop"]},
+            "next": _weekend(_race_view(upcoming)) if upcoming else None}
 
 
 # --------------------------------------------------------------------- replays

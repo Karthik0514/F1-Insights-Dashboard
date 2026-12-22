@@ -14,14 +14,20 @@ Race format:
         {"driver": "russell", "constructor": "mercedes", "grid": 1, "position": 1,
          "finished": True, "gap": 0.0, "long_run": -0.4}]}
 A grid of 0 means a pit-lane start. "position" and "finished" are only needed for
-training. Optional: "gap" is the best qualifying lap in percent behind the fastest, and
-"long_run" is practice race pace in percent against the field.
+training. Optional: "gap" is the best qualifying lap in percent behind the fastest,
+"long_run" is practice race pace in percent against the field, and "wet" is the share of
+the race expected on rain tires (the same for every driver; 0 when dry or unknown).
+
+Rain changes three things. A driver's record in earlier wet races moves their score,
+the starting grid can count for less, and every chance is pulled towards even, since
+rain mixes up the order. How far is learned from earlier wet races ("calm"). Nothing
+changes in a dry race.
 """
 
 import numpy as np
-from scipy.optimize import minimize
+from scipy.optimize import minimize, minimize_scalar
 
-MODEL_VERSION = "trust-1"
+MODEL_VERSION = "trust-2"
 MIN_RACES = 10
 TRUST_FROM = 20         # races before the experts start being compared
 
@@ -34,14 +40,18 @@ HALF_LIFE = 60          # a training race this many races old counts half
 REGULARISATION = 1.0
 LEARNING_RATE = 0.3     # how quickly trust moves between experts
 
+WET_RACE = 0.2          # share of laps on rain tires that makes a race count as wet
+WET_PRIOR = 4           # wet races of average skill assumed for every driver
+
+RAIN = ("wet_skill", "wet_grid")
 EXPERTS = {
-    "form": ("grid", "driver", "team", "grid_form"),
-    "clean": ("grid", "clean_driver", "clean_team", "grid_form"),
-    "practice": ("grid", "driver", "team", "grid_form", "long_run"),
-    "qualifying": ("grid", "gap", "gap_driver", "gap_team", "driver", "team", "long_run"),
+    "form": ("grid", "driver", "team", "grid_form", *RAIN),
+    "clean": ("grid", "clean_driver", "clean_team", "grid_form", *RAIN),
+    "practice": ("grid", "driver", "team", "grid_form", "long_run", *RAIN),
+    "qualifying": ("grid", "gap", "gap_driver", "gap_team", "driver", "team", "long_run", *RAIN),
 }
-ORDER = ("grid", "driver", "team", "grid_form", "long_run", "gap")
-FROM_GRID = {"grid", "gap"}     # unknown before qualifying
+ORDER = ("grid", "driver", "team", "grid_form", "long_run", "gap", *RAIN)
+FROM_GRID = {"grid", "gap", "wet_grid"}     # unknown before qualifying
 
 
 class RacePredictor:
@@ -52,6 +62,7 @@ class RacePredictor:
     def _reset(self):
         self.history = {}
         self.losses = dict.fromkeys(EXPERTS, 0.0)
+        self.wet_races, self.calm = [], 0.0
         self._models, self._starts = {}, {}
 
     # ---------------------------------------------------------------- features
@@ -95,8 +106,11 @@ class RacePredictor:
         out["grid_form"] = [self._average("grid", e["driver"], t)
                             for e, t in zip(entries, out["team"])]
         out = {k: np.array(v) if k.startswith("gap_") else np.log(v) for k, v in out.items()}
+        wet = out["wet"] = max((e.get("wet") or 0.0 for e in entries), default=0.0)
+        out["wet_skill"] = wet * np.array([self._wet_skill(e["driver"]) for e in entries])
         if all(e.get("grid") is not None for e in entries):
             out["grid"] = np.log(self.grid_order(entries))
+            out["wet_grid"] = wet * out["grid"]
         out["gap"] = self._gaps(entries)
         runs = np.array([np.nan if e.get("long_run") is None else e["long_run"]
                          for e in entries], float)
@@ -106,8 +120,21 @@ class RacePredictor:
             out["long_run"] = np.zeros(n)
         return out
 
-    def _remember(self, entries):
+    def _wet_skill(self, driver):
+        """Places gained in earlier wet races on what form promised, on a log scale.
+
+        Few races are wet, so the average is pulled towards zero (WET_PRIOR).
+        """
+        record = self.history.get(("wet", driver), [])
+        return -sum(record) / (len(record) + WET_PRIOR)
+
+    def _remember(self, entries, features=None):
         teams = {}
+        if features is not None and max(e.get("wet") or 0 for e in entries) >= WET_RACE:
+            for e, form in zip(entries, features["clean_driver"]):
+                if e.get("finished", True):
+                    self.history.setdefault(("wet", e["driver"]), []).append(
+                        float(np.log(e["position"]) - form))
 
         def add(name, entry, value, team_too=True):
             self.history.setdefault((f"{name}driver" if team_too else name, entry["driver"]),
@@ -141,10 +168,11 @@ class RacePredictor:
             pass
         return self
 
-    def walk(self, races, first):
+    def walk(self, races, first, weather_known=False):
         """Yield (race, prediction) from race number `first`, each from earlier races only.
 
-        Afterwards the model has learned from all the races.
+        The predictions do not know how wet the race turned out, unless weather_known
+        (a test of the rain inputs). Afterwards the model has learned from all the races.
         """
         races = sorted(races, key=lambda r: (r["year"], r["round"]))
         if len(races) < MIN_RACES:
@@ -159,15 +187,22 @@ class RacePredictor:
             if i >= max(MIN_RACES, min(first, TRUST_FROM)):
                 self._fit(examples, with_grid=True, everything=i >= first)
                 if i >= first:
-                    known = [{k: v for k, v in e.items() if k not in ("position", "finished")}
-                             for e in entries]
-                    yield race, self._predict(known, features)
+                    hidden = ("position", "finished") + (() if weather_known else ("wet",))
+                    known = [{k: v for k, v in e.items() if k not in hidden} for e in entries]
+                    yield race, self._predict(known, features if weather_known
+                                              else self._features(known))
                 if i >= TRUST_FROM:
+                    wet = features["wet"]
+                    if wet >= WET_RACE:
+                        blended = sum(share * self._score(name, features)
+                                      for name, share in self.trust().items())
+                        self.wet_races.append((blended[order], wet))
+                        self.calm = _fit_calm(self.wet_races)
                     for name in EXPERTS:
                         self.losses[name] += _podium_loss(self._score(name, features)[order])
             examples.append((features, order))
             # History is updated after the features, so no race sees its own result.
-            self._remember(entries)
+            self._remember(entries, features)
         for with_grid in (True, False):
             self._fit(examples, with_grid, everything=True)
         self.trained_through = (races[-1]["year"], races[-1]["round"])
@@ -214,6 +249,7 @@ class RacePredictor:
 
     def _predict(self, entries, features):
         score = sum(share * self._score(name, features) for name, share in self.trust().items())
+        score = score / (1 + self.calm * features["wet"])
         win, podium = finish_chances(score)
         front = np.argsort(-score, kind="stable")[:3].tolist()
         rest = [i for i in np.argsort(-self._score("order", features), kind="stable").tolist()
@@ -252,6 +288,13 @@ def _fit(races, places, start=None):
 
     begin = np.zeros(inputs) if start is None else start
     return mean, spread, minimize(loss, begin, jac=True, method="L-BFGS-B").x
+
+
+def _fit_calm(wet_races):
+    """How far rain pulls chances towards even: scores are divided by 1 + calm * wet."""
+    def loss(calm):
+        return sum(_podium_loss(score / (1 + calm * wet)) for score, wet in wet_races)
+    return float(minimize_scalar(loss, bounds=(0.0, 4.0), method="bounded").x)
 
 
 def _podium_loss(score):
