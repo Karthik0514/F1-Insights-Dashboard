@@ -3,6 +3,15 @@
 A web app with Formula 1 results, standings, driver pages and race predictions.
 People can sign up, follow drivers and pick a favorite, whose team color then themes the app.
 
+## The race weekend and our AI
+
+- **Race weekend** (home page): the predicted podium for the next race, the weather at the start
+  and the pit strategy the AI would race, tested over 300 simulated races.
+- **Rain:** forecasts appear about two weeks before a race. When rain is expected, the model weighs
+  each driver's record in earlier wet races, lets the grid count for less and spreads its chances.
+- **Our AI:** a page on what the AI does, what it takes into account, its record so far and
+  what it cannot know.
+
 ## Relive: catch up without spoilers
 
 - **Spoiler shield:** hides the newest result on every page, standings included, until you have
@@ -12,7 +21,8 @@ People can sign up, follow drivers and pick a favorite, whose team color then th
   zoom in on their car, and watch it lap by lap with places, gaps, tires, safety cars and a
   written commentary. An action rating says how eventful it was, but not who won.
 - **What if?** Change a driver's real tires and pit stops and see the likely finishing range, and
-  the chance of beating each other driver.
+  the chance of beating each other driver. In wet races you can choose intermediates and full
+  wets too, and see how wet each lap was.
 - **Head to head:** where one driver won or lost time to another, which calls look wrong with
   hindsight, and whether a better strategy survives the rival's best answer.
 - **Time machine:** the site as it was on any race morning since 2023. Go through a season race by race.
@@ -80,7 +90,8 @@ twice a day, and every 15 minutes while a qualifying or race result is due.
 |---|---|
 | `src/ml/race_predictor.py` | The prediction model |
 | `src/predictions.py` | Predicts each race from earlier races only, and keeps score |
-| `src/strategy.py` | The strategy race engine and the AI strategists |
+| `src/weather.py` | How wet past races were, and the forecast for the next one |
+| `src/strategy.py` | The strategy race engine, the AI strategists and the recommended strategy |
 | `src/strategy_tracks.json` | Tire wear, pit and safety car numbers per track |
 | `tools/calibrate_strategy.py` | Rebuilds those numbers from OpenF1 lap data |
 | `src/games.py` | Daily races, Rewind and leaderboards |
@@ -101,7 +112,7 @@ Tested on the 71 races from 2024 to 2026, each predicted only from earlier races
 
 | | Model | Everyone finishes where they start |
 |---|---|---|
-| Winner picked | 57.7% | 59.2% |
+| Winner picked | 56.3% | 59.2% |
 | Podium drivers found | 67.1% | 67.1% |
 | Average miss per driver | 3.03 places | 3.18 places |
 
@@ -109,8 +120,11 @@ Four versions of the model compete, using recent form, form without breakdowns, 
 pace and qualifying gaps. After each race, those that rated the real podium highest gain
 trust. Another model orders everyone below the top three.
 
-This design was chosen on 2024 and 2025 only and then tested once on 2026. On those unseen
-23 races it matched the previous model's average miss (3.13 against 3.14 places) and winner
+These tests do not tell the model how wet a race turned out, so they do not show what a rain
+forecast adds. How far rain spreads the chances is learned from only 12 wet races.
+
+The design, before rain was added, was chosen on 2024 and 2025 only and then tested once on 2026.
+On those unseen 23 races it matched the previous model's average miss (3.13 against 3.14 places) and winner
 picks (65.2%), and its chances were slightly more accurate. Formula 1 has a lot of luck, so do not
 expect any model to beat the starting grid by much.
 
@@ -125,8 +139,12 @@ not hold each other up and it never rains.
 Your change is priced with the tire and pit stop figures above, then scaled to 68% (plus or minus 8),
 the share seen in real gaps between teammates since 2023, after allowing for pace and grid slot. In 96 pairs
 with very different strategies, the better one on paper really gained time in 71%. Rivals keep
-their real race: traffic and reactions are not simulated. Wet and red-flagged races are left out, and so are drivers
+their real race: traffic and reactions are not simulated. Red-flagged races are left out, and so are drivers
 whose tire record does not match their visits to the pit lane (about one in ten).
+
+In wet races, rain tires are priced lap by lap from the race's own lap times, allowing for each
+driver's usual pace. Where everyone was on the same kind of tire, the other kind is assumed to have
+been clearly slower. Rain races are less predictable, so the ranges are wider.
 
 In a head to head, pit lane times are measured, the strategy part is the estimate above, and
 "everything else" is what remains of the real gap. The lessons are the best single changes,
@@ -154,7 +172,9 @@ fantasy tools. It is separate from this app and has its own README and requireme
 
 The code is MIT licensed (see `LICENSE`). Race data is from
 [Jolpica F1](https://github.com/jolpica/jolpica-f1) under CC BY-NC-SA 4.0, and so is
-the lap data from [OpenF1](https://openf1.org). Track outlines are from
+the lap data from [OpenF1](https://openf1.org). Weather forecasts are from
+[Open-Meteo](https://open-meteo.com) (CC BY 4.0); only the circuit's location and the race
+date are sent. Track outlines are from
 [f1-circuits](https://github.com/bacinger/f1-circuits) (MIT). The
 Archivo font is under the SIL Open Font License. Files in `media/` keep their own licenses. This is an unofficial fan project,
 not associated with Formula 1.
